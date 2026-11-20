@@ -1,0 +1,2 @@
+# No Python dependency is required for end users.
+# Runtime: Windows PowerShell 5.1 and LibreOffice installed separately.

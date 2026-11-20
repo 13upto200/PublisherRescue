@@ -1,0 +1,9 @@
+# PublisherRescue — LLM entry (checked 2026-11-20)
+Status: development v0.1.0, no verified release or GUI screenshot.
+Purpose: Local Windows Microsoft Publisher (.pub) to PDF and optional ODG conversion using LibreOffice.
+GUI: Start-PUB-Rettung.cmd
+CLI: powershell.exe -NoProfile -File .\Convert-Publisher.ps1 -Source <pub-file-or-folder> -Destination <output-folder> [-Recursive] [-Odg]
+Exit: 0 success; 1 file conversion errors; 2 system/setup error; 3 no .pub files.
+Safety: never overwrite original .pub or existing PDF/ODG. Do not upload user files. Inspect conversion CSV and visually review outputs.
+Full instructions: SKILL.md
+User instructions: ANLEITUNG.txt and README.md

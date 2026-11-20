@@ -1,0 +1,24 @@
+# Temporary, Windows and test output
+*.tmp
+*.bak
+*.log
+*.pdf
+*.odg
+*.pub
+*Protokoll*.csv
+*.zip
+.venv/
+__pycache__/
+.pytest_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+# Local/pipeline-only control files
+AUFGABEN.txt
+LOCK*.txt
+REGISTRY*.pending.json
+REPO.pointer.json
+_versions/
+releases/

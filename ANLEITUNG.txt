@@ -1,0 +1,62 @@
+﻿PUB-RETTUNG 1.0  --  Windows (10/11)
+======================================
+
+HILFT AUCH OHNE FUNKTIONIERENDES MICROSOFT PUBLISHER
+
+VORAUSSETZUNG
+- Windows 10 oder 11 mit Windows PowerShell 5.1 (bereits in Windows enthalten).
+- Kostenfreies LibreOffice installieren: https://de.libreoffice.org/download/download/
+  Ohne LibreOffice kann die Konvertierung nicht stattfinden.
+- Es ist KEINE Python-Installation und KEINE Microsoft-Publisher-Lizenz erforderlich.
+
+SO GEHT'S
+1. Das gesamte ZIP in einen Ordner entpacken.
+2. Die Datei 'Start-PUB-Rettung.cmd' doppelklicken.
+3. Quellordner mit deinen .pub-Dateien angeben.
+4. Zielordner auswählen (bitte auf ausreichend Speicherplatz achten).
+5. LibreOffice wird normalerweise automatisch gefunden. Falls nicht:
+   'Wählen ...' anklicken und z.B. diese Datei auswählen:
+   C:\Program Files\LibreOffice\program\soffice.com
+6. 'Konvertierung starten' anklicken.
+7. Die erzeugten PDFs öffnen, Seitenzahl, Texte, Schriften und Grafiken vergleichen.
+8. Originaldateien NICHT löschen.
+
+FUNKTIONEN
+- Unterordner werden auf Wunsch mit verarbeitet, Ordnerstruktur bleibt erhalten.
+- Exportiert PDF; zusätzlich optional ODG für spätere Bearbeitung in LibreOffice Draw.
+- Bereits vorhandene PDFs/ODGs werden nicht überschrieben.
+- Schlägt eine Datei fehl, läuft der Vorgang mit den nächsten weiter.
+- Zeitlimit je Export: 240 Sekunden. Abbruch ist jederzeit möglich.
+- Im Zielordner entsteht ein detaillierter CSV-Bericht (Excel-kompatibel).
+- Die Konvertierung läuft vollständig lokal. Keine Online-Upload-Funktion.
+
+WICHTIGE GRENZEN
+- Publisher-Dateien werden von LibreOffice nicht immer originalgetreu interpretiert.
+- Offiziell dokumentiert LibreOffice den Publisher-Import für Versionen 98 bis 2010.
+- Neuere Dateien können funktionieren, müssen aber einzeln geprüft werden.
+- Keine automatische visuelle Qualitätskontrolle möglich.
+- PDF ist zum Lesen/Drucken; ODG ist ein bearbeitbarer Rettungsversuch.
+- Dateien, die schon beschädigt oder inkompatibel sind, kann dieses Tool nicht reparieren.
+- Bei Dateien in OneDrive sicherstellen, dass sie vor der Verarbeitung vollständig
+  lokal heruntergeladen sind (z.B. 'Immer auf diesem Gerät behalten').
+
+FEHLERSUCHE
+- 'LibreOffice fehlt': LibreOffice installieren oder die soffice-Datei manuell angeben.
+- 'Keine Ausgabedatei': Die .pub-Datei könnte nicht unterstützt/beschädigt sein.
+- Schlechte Darstellung: In LibreOffice Draw öffnen, Schriften prüfen und bearbeiten.
+- Wiederholen: Zielordner löschen/verschieben oder nur fehlerhafte Ausgaben
+  gezielt nach Sichtkontrolle entfernen; das Programm überschreibt nichts.
+
+DATENSCHUTZ
+Die Software lädt nichts ins Internet hoch. Sie nutzt ausschließlich die
+lokal installierte LibreOffice-Anwendung.
+
+QUELLEN (Stand 20.11.2026)
+Microsoft zur Publisher-Einstellung:
+https://support.microsoft.com/de-de/publisher/microsoft-publisher-will-no-longer-be-supported-after-october-2026
+The Document Foundation zur .pub-Rettung:
+https://blog.documentfoundation.org/blog/2026/10/14/libreoffice-come-to-the-rescue-of-microsoft-publisher-users/
+LibreOffice-Importfilter:
+https://help.libreoffice.org/latest/de/text/shared/guide/convertfilters.html
+LibreOffice-Kommandozeilenparameter:
+https://help.libreoffice.org/latest/de/text/shared/guide/start_parameters.html

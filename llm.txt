@@ -1,0 +1,1 @@
+See llms.txt (the canonical machine-readable usage entry).
