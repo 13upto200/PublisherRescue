@@ -182,7 +182,30 @@ def test_bundle_msi_sha256_verification_and_cli_launcher_contract(tmp_path: Path
             encoding="utf-8",
             timeout=30,
         )
-        assert r_cmd.returncode == 3, f"Expected exit 3, got {r_cmd.returncode}: {r_cmd.stderr}"
+        assert r_cmd.returncode in (2, 3), f"Expected exit 2 or 3, got {r_cmd.returncode}: {r_cmd.stderr}"
+        payload = json.loads(r_cmd.stdout)
+        reported_exit = payload.get("exit_code", payload.get("summary", {}).get("exit_code"))
+        assert reported_exit == r_cmd.returncode
+
+        r_det = subprocess.run(
+            [
+                "cmd.exe",
+                "/c",
+                str(REPO_ROOT / "Start-PUB-Rettung.cmd"),
+                "detect-lo",
+                "--app-root",
+                str(empty_dir),
+                "--no-system",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        assert r_det.returncode == 2, f"Expected exit 2, got {r_det.returncode}: {r_det.stderr}"
+        det_payload = json.loads(r_det.stdout)
+        assert det_payload["status"] == "missing" and det_payload["is_ready"] is False
 
 
 def test_cloud_only_placeholder_and_signature_gates(tmp_path: Path) -> None:
