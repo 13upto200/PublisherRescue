@@ -113,6 +113,78 @@ def test_inplace_and_separate_output_path_resolution(tmp_path: Path) -> None:
     assert sep_a["odg"] == (dest / "KundeA" / "Flyer" / "Fest.odg").resolve()
 
 
+def test_destination_collision_disambiguation_for_same_leaf_dirs_and_single_files(tmp_path: Path) -> None:
+    """Prevents --destination collisions for identical folder leaf names and multi-folder single files."""
+    dest = tmp_path / "Ziel"
+    sep_opts = ConversionOptions(formats=("docx", "pdf"), in_place=False, destination_dir=dest)
+
+    # Case A: Two directories sharing the exact same leaf name ('Archiv')
+    arch_1 = tmp_path / "Mandant1" / "Archiv"
+    arch_2 = tmp_path / "Mandant2" / "Archiv"
+    create_dummy_ole2_pub_header_file(arch_1 / "Bericht.pub")
+    create_dummy_ole2_pub_header_file(arch_2 / "Bericht.pub")
+
+    items_same_leaf, _ = scan_sources([arch_1, arch_2], recursive=True)
+    assert len(items_same_leaf) == 2
+    out_1 = resolve_output_paths(items_same_leaf[0], sep_opts)
+    out_2 = resolve_output_paths(items_same_leaf[1], sep_opts)
+    assert out_1["docx"] != out_2["docx"]
+    assert out_1["pdf"] != out_2["pdf"]
+    assert "Mandant1_Archiv_" in str(out_1["docx"])
+    assert "Mandant2_Archiv_" in str(out_2["docx"])
+
+    # Case B: Multiple individual .pub files passed directly from different directories
+    single_1 = create_dummy_ole2_pub_header_file(tmp_path / "Abt1" / "Flyer.pub")
+    single_2 = create_dummy_ole2_pub_header_file(tmp_path / "Abt2" / "Flyer.pub")
+    items_singles, _ = scan_sources([single_1, single_2], recursive=True)
+    assert len(items_singles) == 2
+    s_out_1 = resolve_output_paths(items_singles[0], sep_opts)
+    s_out_2 = resolve_output_paths(items_singles[1], sep_opts)
+    assert s_out_1["docx"] == (dest / "Abt1" / "Flyer.docx").resolve()
+    assert s_out_2["docx"] == (dest / "Abt2" / "Flyer.docx").resolve()
+
+    # Case C: Multiple individual .pub files whose parent folders ALSO share the same leaf name
+    same_parent_1 = create_dummy_ole2_pub_header_file(tmp_path / "StandortNord" / "2026" / "Plakat.pub")
+    same_parent_2 = create_dummy_ole2_pub_header_file(tmp_path / "StandortSued" / "2026" / "Plakat.pub")
+    items_same_parent, _ = scan_sources([same_parent_1, same_parent_2], recursive=True)
+    sp_out_1 = resolve_output_paths(items_same_parent[0], sep_opts)
+    sp_out_2 = resolve_output_paths(items_same_parent[1], sep_opts)
+    assert sp_out_1["docx"] != sp_out_2["docx"]
+
+
+def test_bundle_msi_sha256_verification_and_cli_launcher_contract(tmp_path: Path) -> None:
+    """Verifies strict SHA256 validation in build_windows_bundle.py and synchronous CLI launcher contract."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import build_windows_bundle  # type: ignore[import-not-found]
+
+    dummy_msi = tmp_path / "LibreOffice_26.8.3_Win_x86-64.msi"
+    dummy_msi.write_bytes(b"TEST-MSI-BINARY-CONTENT")
+    real_digest = hashlib.sha256(b"TEST-MSI-BINARY-CONTENT").hexdigest()
+
+    assert build_windows_bundle.verify_file_sha256(dummy_msi, real_digest.upper()) == real_digest
+    with pytest.raises(RuntimeError, match="SHA256"):
+        build_windows_bundle.verify_file_sha256(dummy_msi, "0" * 64)
+
+    skill_text = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    assert "PUB-Rettung-CLI.exe" in skill_text
+
+    cmd_text = (REPO_ROOT / "Start-PUB-Rettung.cmd").read_text(encoding="ascii")
+    assert 'PUB-Rettung-CLI.exe" %*' in cmd_text
+    assert 'start "" "%~dp0app\\PUB-Rettung\\PUB-Rettung.exe" %*' not in cmd_text
+
+    if sys.platform.startswith("win"):
+        empty_dir = tmp_path / "EmptyScanDir"
+        empty_dir.mkdir()
+        r_cmd = subprocess.run(
+            ["cmd.exe", "/c", str(REPO_ROOT / "Start-PUB-Rettung.cmd"), "scan", str(empty_dir), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        assert r_cmd.returncode == 3, f"Expected exit 3, got {r_cmd.returncode}: {r_cmd.stderr}"
+
+
 def test_cloud_only_placeholder_and_signature_gates(tmp_path: Path) -> None:
     """Flags Cloud-Only OneDrive placeholders without reading bytes and rejects non-OLE2 .pub files."""
     cloud_pub = tmp_path / "CloudOnly.pub"
@@ -223,13 +295,13 @@ def test_e2e_headless_inplace_docx_pdf_odg_and_overwrite_protection(tmp_path: Pa
     src_1 = create_sample_odg_fixture(
         folder_1 / "Sommerfest.odg",
         paragraphs=(
-            "Sommerfest Bernau 2026 - Einladung zur Vereinsfeier",
+            "Sommerfest Musterstadt 2026 - Einladung zur Vereinsfeier",
             "Für Rückfragen: Straßburgstraße 12, Größe und Übersicht",
         ),
     )
     src_2 = create_sample_odg_fixture(
         folder_2 / "Herbstmarkt.odg",
-        paragraphs=("Herbstmarkt im Schwarzwald 2026",),
+        paragraphs=("Herbstmarkt im Bergland 2026",),
     )
     orig_hash_1 = _sha256(src_1)
     orig_hash_2 = _sha256(src_2)
@@ -264,12 +336,12 @@ def test_e2e_headless_inplace_docx_pdf_odg_and_overwrite_protection(tmp_path: Pa
     assert is_valid_docx_file(docx_2)
 
     extracted_1 = extract_docx_plain_text(docx_1)
-    assert "Sommerfest Bernau 2026" in extracted_1
+    assert "Sommerfest Musterstadt 2026" in extracted_1
     assert "Straßburgstraße 12" in extracted_1
     assert "Größe" in extracted_1
 
     extracted_2 = extract_docx_plain_text(docx_2)
-    assert "Herbstmarkt im Schwarzwald 2026" in extracted_2
+    assert "Herbstmarkt im Bergland 2026" in extracted_2
 
     # Test Overwrite Protection (Default OFF): write sentinel marker or check mtime/hash on second run
     sentinel_docx_hash = _sha256(docx_1)

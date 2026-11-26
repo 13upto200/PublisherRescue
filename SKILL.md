@@ -29,7 +29,7 @@ python -m pub_rescue scan "D:\Projekte\Flyer" "D:\Archiv\Broschueren" --formats 
 python -m pub_rescue scan "D:\Projekte\Flyer" --destination "D:\Projekte\Gerettet" --formats docx,pdf,odg --report-csv protokoll.csv --report-json bericht.json --json
 ```
 
-Im ausgelieferten Komplettpaket (`PUB-Rettung-Windows-Complete`) sind dieselben Befehle ohne Python über `START-PUB-RETTUNG.bat scan ... --json` bzw. `app\PUB-Rettung\PUB-Rettung.exe scan ... --json` aufrufbar.
+Im ausgelieferten Komplettpaket (`PUB-Rettung-Windows-Complete`) sind dieselben Befehle ohne Python synchron über `START-PUB-RETTUNG.bat scan ... --json` (bzw. `Start-PUB-Rettung.cmd scan ... --json`) oder direkt über die Konsolen-Binärdatei `app\PUB-Rettung\PUB-Rettung-CLI.exe scan ... --json` (`console=True`, echte `stdout`-Ausgabe und unverfälschter Exitcode; `PUB-Rettung.exe` mit `console=False` dient dem fensterlosen GUI-Start) aufrufbar.
 
 ## Kompatibler PowerShell-Fallback (PDF/ODG in separaten Zielordner)
 

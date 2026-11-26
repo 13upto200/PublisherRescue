@@ -12,7 +12,7 @@ from .core import OLE2_SIGNATURE
 def create_sample_odg_fixture(
     target_path: str | Path,
     paragraphs: tuple[str, ...] = (
-        "Sommerfest Bernau 2026 - Einladung zur Vereinsfeier",
+        "Sommerfest Musterstadt 2026 - Einladung zur Vereinsfeier",
         "Für Rückfragen: Straßburgstraße 12, Größe und Übersicht",
     ),
 ) -> Path:

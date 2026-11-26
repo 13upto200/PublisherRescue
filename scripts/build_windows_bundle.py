@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
@@ -200,14 +202,90 @@ def _discover_latest_official_msi_url() -> tuple[str, str]:
     return (f"{win_dir_url}{filename}", filename)
 
 
-def download_official_installer(installer_dir: Path) -> Path:
+def compute_file_sha256(file_path: Path) -> str:
+    """Computes the lowercase SHA-256 hex digest of a file in 1 MiB chunks."""
+    digest = hashlib.sha256()
+    with file_path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest().lower()
+
+
+def verify_file_sha256(file_path: Path, expected_sha256: str) -> str:
+    """Verifies a file's SHA-256 against an expected 64-char hex digest; raises RuntimeError on mismatch."""
+    clean_expected = expected_sha256.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", clean_expected):
+        raise ValueError(f"Ungültiges erwartetes SHA256-Format: {expected_sha256!r}")
+    actual = compute_file_sha256(file_path)
+    if actual != clean_expected:
+        raise RuntimeError(
+            f"SHA256-Integritätsprüfung fehlgeschlagen für {file_path.name}: "
+            f"erwartet {clean_expected}, gemessen {actual}."
+        )
+    return actual
+
+
+def _fetch_official_msi_sha256(msi_url: str) -> str:
+    """Downloads and parses the official .msi.sha256 checksum from download.documentfoundation.org."""
+    sha_url = f"{msi_url}.sha256"
+    req = urllib.request.Request(sha_url, headers={"User-Agent": "PublisherRescue-BundleBuilder/2.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        text = resp.read().decode("utf-8", errors="replace")
+    match = re.search(r"\b([0-9a-fA-F]{64})\b", text)
+    if not match:
+        raise RuntimeError(f"Konnte keinen gültigen SHA256-Hash aus {sha_url} lesen.")
+    return match.group(1).lower()
+
+
+def _msi_url_for_cached_filename(filename: str) -> str | None:
+    match = re.match(r"^LibreOffice_(\d+\.\d+\.\d+(?:\.\d+)?)_Win_x86-64\.msi$", filename)
+    if not match:
+        return None
+    ver_parts = match.group(1).split(".")
+    # Document Foundation stable directories use 3-part versions (e.g. 26.8.3)
+    ver_dir = ".".join(ver_parts[:3])
+    return f"{OFFICIAL_LO_STABLE_INDEX}{ver_dir}/win/x86_64/{filename}"
+
+
+def download_official_installer(installer_dir: Path, skip_sha256: bool = False) -> Path:
     installer_dir.mkdir(parents=True, exist_ok=True)
     existing = sorted(installer_dir.glob("LibreOffice_*_Win_x86-64.msi"))
     if existing and existing[-1].stat().st_size > 50 * 1024 * 1024:
-        print(f"[Installer] Vorhandener Offline-Installer wiederverwendet: {existing[-1]}")
-        return existing[-1]
+        cached = existing[-1]
+        if skip_sha256:
+            print(f"[Installer] Vorhandener Offline-Installer wiederverwendet (--skip-sha256): {cached}")
+            return cached
+        sidecar = cached.with_name(cached.name + ".sha256")
+        expected_hash: str | None = None
+        cached_url = _msi_url_for_cached_filename(cached.name)
+        if cached_url:
+            try:
+                expected_hash = _fetch_official_msi_sha256(cached_url)
+                sidecar.write_text(f"{expected_hash}  {cached.name}\n", encoding="utf-8")
+            except Exception as exc:
+                if sidecar.is_file():
+                    m = re.search(r"\b([0-9a-fA-F]{64})\b", sidecar.read_text(encoding="utf-8", errors="replace"))
+                    if m:
+                        expected_hash = m.group(1).lower()
+                if expected_hash is None:
+                    raise RuntimeError(
+                        f"SHA256-Hash für gecachten Installer {cached.name} konnte nicht abgerufen werden ({exc}). "
+                        "Nutze --skip-sha256 nur falls bewusst offline gebaut wird."
+                    ) from exc
+        if expected_hash:
+            verify_file_sha256(cached, expected_hash)
+            print(f"[Installer] Vorhandener Offline-Installer SHA256-verifiziert ({expected_hash[:12]}...): {cached}")
+            return cached
 
     url, filename = _discover_latest_official_msi_url()
+    expected_sha: str | None = None
+    if not skip_sha256:
+        expected_sha = _fetch_official_msi_sha256(url)
+        print(f"[Installer] Offizieller SHA256-Hash geladen: {expected_sha}")
+
     dest = installer_dir / filename
     tmp = installer_dir / (filename + ".part")
     print(f"[Installer] Lade offiziellen Offline-Installer herunter: {url}")
@@ -217,6 +295,14 @@ def download_official_installer(installer_dir: Path) -> Path:
     if tmp.stat().st_size < 50 * 1024 * 1024:
         tmp.unlink(missing_ok=True)
         raise RuntimeError("Heruntergeladener MSI-Installer ist unerwartet klein.")
+    if expected_sha is not None:
+        try:
+            verify_file_sha256(tmp, expected_sha)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+        dest.with_name(filename + ".sha256").write_text(f"{expected_sha}  {filename}\n", encoding="utf-8")
+        print(f"[Installer] SHA256-Integrität bestätigt: {expected_sha}")
     os.replace(tmp, dest)
     return dest
 
@@ -227,6 +313,7 @@ def _write_ascii_bundle_launcher(output_bundle_dir: Path) -> Path:
         "@echo off\r\n"
         "cd /d \"%~dp0\"\r\n"
         "call \"%~dp0Start-PUB-Rettung.cmd\" %*\r\n"
+        "exit /b %ERRORLEVEL%\r\n"
     )
     launcher.write_bytes(content.encode("ascii"))
     return launcher
@@ -274,6 +361,7 @@ def build_bundle(
     libreoffice_source: Path | None = None,
     installer_file: Path | None = None,
     do_download_installer: bool = False,
+    skip_sha256: bool = False,
     do_zip: bool = False,
 ) -> dict:
     output_dir = output_dir.resolve()
@@ -315,7 +403,7 @@ def build_bundle(
         bundled_installer = output_dir / "installer" / src_inst.name
         shutil.copy2(src_inst, bundled_installer)
     elif do_download_installer:
-        bundled_installer = download_official_installer(output_dir / "installer")
+        bundled_installer = download_official_installer(output_dir / "installer", skip_sha256=skip_sha256)
 
     zip_out: Path | None = None
     if do_zip:
@@ -352,9 +440,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--build-venv",
         type=Path,
-        default=Path(r"C:\_Local_DEV\_builds\.venv-pubrescue-build")
-        if os.name == "nt"
-        else REPO_ROOT / ".build_venv",
+        default=Path(tempfile.gettempdir()) / "pubrescue-build-venv",
         help="Pfad für das isolierte PyInstaller-Build-venv.",
     )
     parser.add_argument("--skip-pyinstaller", action="store_true", help="Überspringt den PyInstaller-EXE-Build.")
@@ -380,6 +466,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Lädt den offiziellen LibreOffice-Windows-x86-64-MSI-Offline-Installer nach installer/ herunter.",
     )
+    parser.add_argument(
+        "--skip-sha256",
+        action="store_true",
+        help="Überspringt die strikte SHA256-Prüfsummenprüfung beim Offline-MSI-Cache (nur für reine Offline-Builds).",
+    )
     parser.add_argument("--zip", action="store_true", help="Erzeugt zusätzlich ein .zip-Archiv neben dem Bundle-Ordner.")
     args = parser.parse_args(argv)
 
@@ -391,6 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         libreoffice_source=args.libreoffice_source,
         installer_file=args.installer_file,
         do_download_installer=args.download_installer,
+        skip_sha256=args.skip_sha256,
         do_zip=args.zip,
     )
     return 0

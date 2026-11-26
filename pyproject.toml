@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"]
 authors = [
-    { name = "Lukas Geiger" }
+    { name = "PublisherRescue contributors" }
 ]
 keywords = [
     "publisher",
@@ -84,7 +84,7 @@ norecursedirs = [
     "installer",
     "releases",
 ]
-addopts = "-ra -q --basetemp=.pytest_temp"
+addopts = "-ra -q"
 
 [tool.ruff]
 target-version = "py310"

@@ -5,10 +5,12 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -42,6 +44,7 @@ class ScannedItem:
     source_file: Path
     scan_root: Path
     multi_root_mode: bool = False
+    root_prefix: str = ""
 
 
 @dataclass
@@ -328,6 +331,38 @@ def inspect_input_file(
     return ("ok", "")
 
 
+def _sanitize_folder_label(raw: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*]+', "_", raw).strip(" ._")
+    return cleaned or "Quelle"
+
+
+def _compute_root_prefixes(distinct_roots: list[Path]) -> dict[str, str]:
+    """Builds unique, readable subfolder prefixes when scanning multiple source roots."""
+    if len(distinct_roots) <= 1:
+        return {os.path.normcase(str(r)): "" for r in distinct_roots}
+
+    base_labels: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    for root in distinct_roots:
+        key = os.path.normcase(str(root))
+        base = _sanitize_folder_label(root.name or root.drive.rstrip(":\\/") or "Quelle")
+        base_labels[key] = base
+        fold = base.lower()
+        counts[fold] = counts.get(fold, 0) + 1
+
+    prefixes: dict[str, str] = {}
+    for root in distinct_roots:
+        key = os.path.normcase(str(root))
+        base = base_labels[key]
+        if counts[base.lower()] == 1:
+            prefixes[key] = base
+        else:
+            parent_name = _sanitize_folder_label(root.parent.name or root.drive.rstrip(":\\/") or "Pfad")
+            digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:6]
+            prefixes[key] = f"{parent_name}_{base}_{digest}"
+    return prefixes
+
+
 def scan_sources(
     sources: Sequence[str | Path],
     recursive: bool = True,
@@ -335,7 +370,7 @@ def scan_sources(
 ) -> tuple[list[ScannedItem], list[str]]:
     """Scans arbitrarily many directories and/or single files recursively for *.pub files.
 
-    Deduplicates canonical paths so overlapping folders never convert the same file twice.
+    Deduplicates canonical paths and computes collision-free root prefixes for --destination mode.
     """
     allowed_exts = {".pub", ".odg"} if allow_odg_input else {".pub"}
     normalized_roots: list[Path] = []
@@ -351,10 +386,35 @@ def scan_sources(
             continue
         normalized_roots.append(p)
 
-    dir_roots = [p for p in normalized_roots if p.is_dir()]
-    multi_root = len(dir_roots) > 1
+    # Collapse nested directory roots so passing both parent and child keeps a single tree root.
+    raw_dirs = [p for p in normalized_roots if p.is_dir()]
+    outer_dirs: list[Path] = []
+    for cand in raw_dirs:
+        cand_key = os.path.normcase(str(cand))
+        is_nested = False
+        for other in raw_dirs:
+            other_key = os.path.normcase(str(other))
+            if cand_key == other_key:
+                continue
+            try:
+                cand.relative_to(other)
+                is_nested = True
+                break
+            except ValueError:
+                continue
+        if not is_nested and all(os.path.normcase(str(x)) != cand_key for x in outer_dirs):
+            outer_dirs.append(cand)
 
-    items: list[ScannedItem] = []
+    def _effective_root_for(entry_dir: Path) -> Path:
+        for outer in outer_dirs:
+            try:
+                entry_dir.relative_to(outer)
+                return outer
+            except ValueError:
+                continue
+        return entry_dir
+
+    raw_candidates: list[tuple[Path, Path]] = []
     seen_keys: set[str] = set()
 
     def _add_candidate(file_path: Path, root_dir: Path) -> None:
@@ -370,7 +430,7 @@ def scan_sources(
         if norm_key in seen_keys:
             return
         seen_keys.add(norm_key)
-        items.append(ScannedItem(source_file=resolved, scan_root=root_dir, multi_root_mode=multi_root))
+        raw_candidates.append((resolved, _effective_root_for(root_dir)))
 
     for entry in normalized_roots:
         if entry.is_file():
@@ -396,6 +456,26 @@ def scan_sources(
                 if child.is_file():
                     _add_candidate(child, entry)
 
+    distinct_roots: list[Path] = []
+    seen_roots: set[str] = set()
+    for _, eff_root in raw_candidates:
+        rk = os.path.normcase(str(eff_root))
+        if rk not in seen_roots:
+            seen_roots.add(rk)
+            distinct_roots.append(eff_root)
+
+    multi_root = len(distinct_roots) > 1
+    prefix_map = _compute_root_prefixes(distinct_roots)
+
+    items = [
+        ScannedItem(
+            source_file=src_file,
+            scan_root=eff_root,
+            multi_root_mode=multi_root,
+            root_prefix=prefix_map[os.path.normcase(str(eff_root))],
+        )
+        for src_file, eff_root in raw_candidates
+    ]
     return items, warnings
 
 
@@ -423,7 +503,9 @@ def resolve_output_paths(
             rel_parent = Path()
 
         if item.multi_root_mode:
-            root_label = item.scan_root.name or item.scan_root.drive.rstrip(":\\/") or "Quelle"
+            root_label = item.root_prefix or _sanitize_folder_label(
+                item.scan_root.name or item.scan_root.drive.rstrip(":\\/") or "Quelle"
+            )
             target_dir = dest_root / root_label / rel_parent
         else:
             target_dir = dest_root / rel_parent

@@ -79,7 +79,7 @@ def test_gui_offscreen_live_clickthrough_conversion(
 
     dir_one = tmp_path / "Ordner_Eins" / "Unterordner"
     dir_two = tmp_path / "Ordner_Zwei"
-    f1 = create_sample_odg_fixture(dir_one / "Flyer_Vereinsfest.odg", paragraphs=("Vereinsfest 2026 in Bernau",))
+    f1 = create_sample_odg_fixture(dir_one / "Flyer_Vereinsfest.odg", paragraphs=("Vereinsfest 2026 in Musterstadt",))
     f2 = create_sample_odg_fixture(dir_two / "Programmheft.odg", paragraphs=("Programmheft mit Umlauten äöüß",))
 
     win = PublisherRescueWindow(include_system_lo=True, allow_odg_input=True)
@@ -124,7 +124,7 @@ def test_gui_offscreen_live_clickthrough_conversion(
         assert is_valid_pdf_file(out_pdf_2)
         assert is_valid_docx_file(out_docx_1)
         assert is_valid_docx_file(out_docx_2)
-        assert "Vereinsfest 2026 in Bernau" in extract_docx_plain_text(out_docx_1)
+        assert "Vereinsfest 2026 in Musterstadt" in extract_docx_plain_text(out_docx_1)
         assert "Programmheft mit Umlauten äöüß" in extract_docx_plain_text(out_docx_2)
 
         # Export CSV and JSON report via GUI API
