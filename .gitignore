@@ -4,17 +4,39 @@
 *.log
 *.pdf
 *.odg
+*.docx
 *.pub
 *Protokoll*.csv
+*Bericht*.json
 *.zip
+
+# Python & build environments
 .venv/
+.build_venv/
 __pycache__/
+*.py[cod]
+*.egg-info/
 .pytest_cache/
+.pytest_temp/
+.ruff_cache/
+build/
+dist/
+
+# Bundled runtimes and offline installers (never commit large binaries)
+runtime/
+libreoffice/
+LibreOfficePortable/
+installer/*.msi
+installer/*.exe
+installer/*.paf.exe
+
+# IDE and OS metadata
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
 # Local/pipeline-only control files
 AUFGABEN.txt
 LOCK*.txt

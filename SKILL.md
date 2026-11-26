@@ -1,34 +1,48 @@
-# Produkt-Skill: PublisherRescue
+# Produkt-Skill: PublisherRescue / PUB-Rettung
 
-Version: 0.1.0 (2026-11-20). Windows 10/11, PowerShell 5.1+, installiertes LibreOffice.
+Version: 2.0.0 (2026-11-26). Windows 10/11, Python 3.10+ (bzw. eigenständige `PUB-Rettung.exe` im Komplettpaket) + LibreOffice (portabel unter `runtime/libreoffice/` oder System-Installation). PowerShell-5.1-Fallback (`Convert-Publisher.ps1`) weiterhin enthalten.
 
 ## Aufgabe
 
-Lokal vorhandene Microsoft-Publisher-Dateien `.pub` für Archivierung in PDF und optional Bearbeitbarkeit in `.odg` konvertieren, **ohne** Microsoft Publisher zu benötigen. Menschen benutzen die GUI; Automationen/LLMs können denselben Exportkern mit `Convert-Publisher.ps1` aufrufen.
+Lokal vorhandene Microsoft-Publisher-Dateien (`.pub`) über beliebig viele Verzeichnisse rekursiv nach bearbeitbarem **Word (`.docx`)**, **PDF (`.pdf`)** und optional **LibreOffice Draw (`.odg`)** konvertieren — standardmäßig **In-Place direkt im selben Ordner neben der Mutterdatei**, ohne Microsoft Publisher und ohne Cloud-Upload.
+
+Menschen nutzen die PySide6-Desktop-Oberfläche (`START.bat` / `python -m pub_rescue`); KI-Agenten und Automationen rufen denselben Exportkern deterministisch über `python -m pub_rescue scan ... --json` auf.
 
 ## Sicherheitsregeln für Assistenz
 
-- Quelle und Ziel immer explizit wählen. Bei unbekannten Pfaden zunächst nur lesen/auflisten; nicht still weitere Laufwerke durchsuchen.
-- Originale niemals löschen, umbenennen oder ändern. Vorher einen separaten Zielordner wählen.
-- Bestehende Ausgabedateien niemals überschreiben; bei schlechten PDFs nicht automatisch ersetzen.
-- Dokumente werden nur lokal verarbeitet. Keine hochgeladenen Publisher-Dateien für eine entfernte Konvertierung anfordern.
-- LibreOffice separat installieren; keine implizite Installer-Ausführung oder Download ohne Auftrag.
-- Für OneDrive-Quelldateien erst lokale Verfügbarkeit prüfen.
-- Format-Gate beachten: ohne Publisher-typische OLE2-Signatur wird die Konvertierung verweigert; das Gate beweist allein noch keine Publisher-Gültigkeit.
-- Laufprotokoll/Exitcode auswerten und den Nutzer über Fehler informieren. Weder PDF-Header noch Exitcode beweisen korrekte Layoutwiedergabe.
+- **Originaldateien sind unantastbar:** `.pub`-Mutterdateien werden niemals verändert, verschoben oder gelöscht.
+- **Überschreibschutz beachten:** Standardmäßig (`--overwrite` nicht gesetzt) werden bereits vorhandene `.docx`/`.pdf`/`.odg`-Zieldateien übersprungen (`skipped_existing`). `--overwrite` nur auf ausdrücklichen Benutzerwunsch setzen.
+- **Cloud-Only-Platzhalter prüfen:** Dateien mit Windows-Attributen `FILE_ATTRIBUTE_OFFLINE`, `RECALL_ON_OPEN` oder `RECALL_ON_DATA_ACCESS` werden ohne Dateiöffnung als `cloud_only` gemeldet, um ungewollte OneDrive-Downloads/Hänger zu verhindern.
+- **Kein Cloud-Versand:** Alle Dokumente ausschließlich lokal verarbeiten.
+- **Format-Gate & Sichtkontrolle:** Dateien ohne 8-Byte-OLE2-Signatur (`D0 CF 11 E0 A1 B1 1A E1`) werden als `invalid_signature` abgewiesen. Da LibreOffice komplexe Publisher-Layouts abweichend rendern kann, wichtige Ergebnisse visuell gegen das Original prüfen lassen.
 
-## Aufruf
+## Maschineller Aufruf (Python Dual-Use CLI — empfohlen)
 
 ```powershell
-powershell.exe -NoProfile -File .\Convert-Publisher.ps1 -Source 'C:\Eingang' -Destination 'C:\Gerettet' -Recursive -Odg
+# 1. LibreOffice-Status prüfen (4-Stufen-Erkennung: Portable -> System -> Installer -> Manuell)
+python -m pub_rescue detect-lo --json
+
+# 2. Mehrere Ordner rekursiv scannen & In-Place nach .docx + .pdf konvertieren (mit JSON-Readback)
+python -m pub_rescue scan "D:\Projekte\Flyer" "D:\Archiv\Broschueren" --formats docx,pdf --in-place --json
+
+# 3. Separater Zielordner (Ordnerstruktur beibehalten) + CSV/JSON-Berichtsdateien
+python -m pub_rescue scan "D:\Projekte\Flyer" --destination "D:\Projekte\Gerettet" --formats docx,pdf,odg --report-csv protokoll.csv --report-json bericht.json --json
 ```
 
-Optional: `-LibreOffice 'C:\Program Files\LibreOffice\program\soffice.com'`, `-TimeoutSeconds 240`. Für einzelne Dateien `-Source 'C:\Eingang\Beispiel.pub'`. GUI: `Start-PUB-Rettung.cmd`.
+Im ausgelieferten Komplettpaket (`PUB-Rettung-Windows-Complete`) sind dieselben Befehle ohne Python über `START-PUB-RETTUNG.bat scan ... --json` bzw. `app\PUB-Rettung\PUB-Rettung.exe scan ... --json` aufrufbar.
 
-## Rückgaben
+## Kompatibler PowerShell-Fallback (PDF/ODG in separaten Zielordner)
 
-`0` alle Dateien erfolgreich/bereits vorhanden und PDF-Header okay; `1` mindestens ein fehlerhaftes Ergebnis; `2` Konfigurations- oder Systemfehler; `3` keine passenden Publisher-Dateien. Zusätzlich CSV mit Eingabe-/Ausgabepfaden, PDF/ODG-Status und Hinweisen.
+```powershell
+powershell.exe -NoProfile -File .\Convert-Publisher.ps1 -Source 'D:\Eingang' -Destination 'D:\Gerettet' -Recursive -Odg
+```
 
-## Grenzen / Verifikation
+## Deterministische Exitcodes & Readback (`publisherrescue-report-v2`)
 
-LibreOffice kann Layouts neuerer Publisher-Dokumente fehlerhaft interpretieren. Kritische Seiten, Schriften, Grafiken, Seitenzahl und Umbruch manuell vergleichen. Keine automatische Originaltreue-Zertifizierung, keine Publisher-Dateireparatur, keine API/MCP-Netzwerkdienste. Ziel ist deterministischer lokaler Dateiexport.
+- `0` — Alle gefundenen Dateien erfolgreich konvertiert (`ok`) oder regulär übersprungen (`skipped_existing`).
+- `1` — Mindestens eine Datei mit Fehler (`error`), ungültiger Signatur (`invalid_signature`) oder OneDrive-Offline-Status (`cloud_only`).
+- `2` — Konfigurations- oder Systemfehler (z. B. kein LibreOffice gefunden, ungültige Parameter).
+- `3` — Keine `.pub`-Dateien in den übergebenen Quellpfaden gefunden.
+- `130` — Durch Benutzer abgebrochen (`cancelled`).
+
+Der `--json`-Readback enthält `summary` (`total_files`, `converted`, `skipped_existing`, `cloud_only`, `errors`, `exit_code`) sowie für jede Quelldatei `results[].outputs.{docx,pdf,odg}` mit Zielpfad, Engine (`libreoffice-writer-pdf-import`, `pdf2docx`, `libreoffice-draw`) und Statusmeldung.

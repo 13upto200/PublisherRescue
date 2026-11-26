@@ -1,62 +1,55 @@
-﻿PUB-RETTUNG 1.0  --  Windows (10/11)
-======================================
+﻿PUB-RETTUNG 2.0  --  Windows 10 / 11
+====================================
 
-HILFT AUCH OHNE FUNKTIONIERENDES MICROSOFT PUBLISHER
+RETTET MICROSOFT-PUBLISHER-DATEIEN (.PUB) NACH WORD (.DOCX) UND PDF
+-- KOMPLETT LOKAL UND OHNE MICROSOFT PUBLISHER --
 
-VORAUSSETZUNG
-- Windows 10 oder 11 mit Windows PowerShell 5.1 (bereits in Windows enthalten).
-- Kostenfreies LibreOffice installieren: https://de.libreoffice.org/download/download/
-  Ohne LibreOffice kann die Konvertierung nicht stattfinden.
-- Es ist KEINE Python-Installation und KEINE Microsoft-Publisher-Lizenz erforderlich.
+1. SO GEHT'S (SCHNELLSTART)
+---------------------------
+1. Gesamtes Paket in einen lokalen Ordner entpacken.
+2. 'START-PUB-RETTUNG.bat' (oder 'START.bat') doppelklicken.
+3. Einen oder beliebig viele Ordner per '+ Ordner hinzufügen' auswaehlen
+   oder einfach mit der Maus aus dem Windows-Explorer ins Fenster ziehen.
+4. Standardmaessig sind 'Word-Dokument (.docx)', 'PDF-Dokument (.pdf)' sowie
+   'Neben der Originaldatei ablegen (In-Place)' bereits aktiviert.
+5. Auf 'Starten' klicken.
+6. PUB-Rettung durchsucht automatisch alle Unterordner nach *.pub und legt
+   direkt neben jeder .pub-Datei die passende .docx- und .pdf-Datei an!
+   Beispiel:
+     C:\Projekte\Flyer\Sommerfest.pub
+       -> C:\Projekte\Flyer\Sommerfest.docx
+       -> C:\Projekte\Flyer\Sommerfest.pdf
+7. Wichtige Dokumente kurz auf Layout, Umbruch und Schriften pruefen und die
+   Original-.pub-Dateien als Archiv behalten.
 
-SO GEHT'S
-1. Das gesamte ZIP in einen Ordner entpacken.
-2. Die Datei 'Start-PUB-Rettung.cmd' doppelklicken.
-3. Quellordner mit deinen .pub-Dateien angeben.
-4. Zielordner auswählen (bitte auf ausreichend Speicherplatz achten).
-5. LibreOffice wird normalerweise automatisch gefunden. Falls nicht:
-   'Wählen ...' anklicken und z.B. diese Datei auswählen:
-   C:\Program Files\LibreOffice\program\soffice.com
-6. 'Konvertierung starten' anklicken.
-7. Die erzeugten PDFs öffnen, Seitenzahl, Texte, Schriften und Grafiken vergleichen.
-8. Originaldateien NICHT löschen.
+2. LIBREOFFICE-ERKENNUNG (PORTABLE & INSTALLER)
+-----------------------------------------------
+PUB-Rettung prueft beim Start vollautomatisch in 4 Stufen:
+- Stufe 1 (Portable Laufzeit im Ordner 'runtime\libreoffice\'):
+  Im Komplettpaket sofort startklar -- keine Installation am PC noetig!
+- Stufe 2 (System-Installation unter C:\Program Files\LibreOffice):
+  Wird automatisch genutzt, falls kein portables LibreOffice beiliegt.
+- Stufe 3 (Mitgelieferter Offline-Installer im Ordner 'installer\'):
+  Falls noch kein LibreOffice vorhanden ist, erscheint oben rechts ein
+  1-Klick-Button 'Mitgeliefertes LibreOffice jetzt installieren'.
+- Stufe 4 (Manuelle Auswahl):
+  Ueber 'soffice.com waehlen ...' kann jederzeit ein beliebiger Pfad gesetzt werden.
 
-FUNKTIONEN
-- Unterordner werden auf Wunsch mit verarbeitet, Ordnerstruktur bleibt erhalten.
-- Exportiert PDF; zusätzlich optional ODG für spätere Bearbeitung in LibreOffice Draw.
-- Bereits vorhandene PDFs/ODGs werden nicht überschrieben.
-- Schlägt eine Datei fehl, läuft der Vorgang mit den nächsten weiter.
-- Zeitlimit je Export: 240 Sekunden. Abbruch ist jederzeit möglich.
-- Im Zielordner entsteht ein detaillierter CSV-Bericht (Excel-kompatibel).
-- Die Konvertierung läuft vollständig lokal. Keine Online-Upload-Funktion.
+3. SICHERHEITSGARANTIEN
+-----------------------
+- Deine Original-.pub-Dateien werden NIEMALS veraendert, verschoben oder geloescht.
+- Bereits vorhandene .docx- oder .pdf-Dateien werden standardmaessig NICHT
+  ueberschrieben ('Uebersprungen - existiert bereits'), solange du das Haekchen
+  'Vorhandene Ausgabedateien ueberschreiben' nicht bewusst einschaltest.
+- OneDrive-Cloud-Only-Platzhalter (nicht lokal heruntergeladene Dateien) werden
+  erkannt und klar im Protokoll gemeldet, statt unbemerkt haengenzubleiben.
+- Alles laeuft zu 100 % lokal auf deinem Rechner (kein Cloud-Upload).
 
-WICHTIGE GRENZEN
-- Publisher-Dateien werden von LibreOffice nicht immer originalgetreu interpretiert.
-- Offiziell dokumentiert LibreOffice den Publisher-Import für Versionen 98 bis 2010.
-- Neuere Dateien können funktionieren, müssen aber einzeln geprüft werden.
-- Keine automatische visuelle Qualitätskontrolle möglich.
-- PDF ist zum Lesen/Drucken; ODG ist ein bearbeitbarer Rettungsversuch.
-- Dateien, die schon beschädigt oder inkompatibel sind, kann dieses Tool nicht reparieren.
-- Bei Dateien in OneDrive sicherstellen, dass sie vor der Verarbeitung vollständig
-  lokal heruntergeladen sind (z.B. 'Immer auf diesem Gerät behalten').
-
-FEHLERSUCHE
-- 'LibreOffice fehlt': LibreOffice installieren oder die soffice-Datei manuell angeben.
-- 'Keine Ausgabedatei': Die .pub-Datei könnte nicht unterstützt/beschädigt sein.
-- Schlechte Darstellung: In LibreOffice Draw öffnen, Schriften prüfen und bearbeiten.
-- Wiederholen: Zielordner löschen/verschieben oder nur fehlerhafte Ausgaben
-  gezielt nach Sichtkontrolle entfernen; das Programm überschreibt nichts.
-
-DATENSCHUTZ
-Die Software lädt nichts ins Internet hoch. Sie nutzt ausschließlich die
-lokal installierte LibreOffice-Anwendung.
-
-QUELLEN (Stand 20.11.2026)
-Microsoft zur Publisher-Einstellung:
-https://support.microsoft.com/de-de/publisher/microsoft-publisher-will-no-longer-be-supported-after-october-2026
-The Document Foundation zur .pub-Rettung:
-https://blog.documentfoundation.org/blog/2026/10/14/libreoffice-come-to-the-rescue-of-microsoft-publisher-users/
-LibreOffice-Importfilter:
-https://help.libreoffice.org/latest/de/text/shared/guide/convertfilters.html
-LibreOffice-Kommandozeilenparameter:
-https://help.libreoffice.org/latest/de/text/shared/guide/start_parameters.html
+4. WICHTIGE GRENZEN
+-------------------
+- LibreOffice interpretiert komplexe oder neuere Publisher-Layouts nicht immer
+  1:1 wie Microsoft Publisher.
+- Die PDF dient der moeglichst originalnahen Ansicht/Archivierung; die .docx-Datei
+  wird zweistufig ueber den LibreOffice-PDF-Import erzeugt, damit Texte in
+  Microsoft Word oder LibreOffice Writer weiterbearbeitet werden koennen.
+- Bitte wichtige Dokumente nach der Konvertierung visuell kontrollieren.

@@ -1,0 +1,78 @@
+"""PublisherRescue / PUB-Rettung 2.0 — Shared Dual-Use Core & Desktop Package."""
+
+from .core import (
+    CLOUD_PLACEHOLDER_MASK,
+    FILE_ATTRIBUTE_OFFLINE,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    OLE2_SIGNATURE,
+    BatchConversionReport,
+    ConversionOptions,
+    FileConversionResult,
+    FormatOutcome,
+    ScannedItem,
+    convert_batch,
+    convert_single_file,
+    extract_docx_plain_text,
+    has_cloud_placeholder_attributes,
+    inspect_input_file,
+    is_valid_docx_file,
+    is_valid_odg_file,
+    is_valid_ole2_signature,
+    is_valid_pdf_file,
+    resolve_output_paths,
+    scan_sources,
+    write_csv_report,
+    write_json_report,
+)
+from .libreoffice import (
+    LibreOfficeDetection,
+    detect_libreoffice,
+    find_bundled_installer,
+    find_portable_libreoffice,
+    find_system_libreoffice,
+    get_app_root,
+    launch_bundled_installer,
+)
+
+APP_NAME = "PUB-Rettung"
+PACKAGE_NAME = "PublisherRescue"
+APP_VERSION = "2.0.0"
+EXPORT_SCHEMA = "publisherrescue-report-v2"
+
+__all__ = [
+    "APP_NAME",
+    "APP_VERSION",
+    "CLOUD_PLACEHOLDER_MASK",
+    "EXPORT_SCHEMA",
+    "FILE_ATTRIBUTE_OFFLINE",
+    "FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS",
+    "FILE_ATTRIBUTE_RECALL_ON_OPEN",
+    "LibreOfficeDetection",
+    "OLE2_SIGNATURE",
+    "PACKAGE_NAME",
+    "BatchConversionReport",
+    "ConversionOptions",
+    "FileConversionResult",
+    "FormatOutcome",
+    "ScannedItem",
+    "convert_batch",
+    "convert_single_file",
+    "detect_libreoffice",
+    "extract_docx_plain_text",
+    "find_bundled_installer",
+    "find_portable_libreoffice",
+    "find_system_libreoffice",
+    "get_app_root",
+    "has_cloud_placeholder_attributes",
+    "inspect_input_file",
+    "is_valid_docx_file",
+    "is_valid_odg_file",
+    "is_valid_ole2_signature",
+    "is_valid_pdf_file",
+    "launch_bundled_installer",
+    "resolve_output_paths",
+    "scan_sources",
+    "write_csv_report",
+    "write_json_report",
+]
