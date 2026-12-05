@@ -1,0 +1,59 @@
+Selected Third-Party License Information — PublisherRescue / PUB-Rettung 2.0
+============================================================================
+Inventory snapshot recorded: 2026-11-26
+
+Dieses Dokument beschreibt die Lizenzbedingungen der genutzten Drittkomponenten
+im Quell-Repository sowie in optional erstellten Windows-Komplettpaketen
+(`PUB-Rettung-Windows-Complete`).
+
+================================================================================
+
+1. Package: PySide6 / shiboken6 / Qt6 (Qt for Python)
+License: GNU Lesser General Public License v3.0 only (LGPL-3.0-only)
+SPDX: LGPL-3.0-only
+URL: https://pypi.org/project/PySide6/ ; https://doc.qt.io/qtforpython-6/licenses.html
+Notice:
+  Copyright (C) The Qt Company Ltd. and other contributors.
+  PUB-Rettung links dynamically to unmodified PySide6 / Qt6 shared libraries
+  (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`). Under LGPL-3.0, users may
+  inspect or replace those shared libraries in the `app/PUB-Rettung/_internal/PySide6/`
+  folder or run the Python source package (`pub_rescue/`) directly with any
+  compatible PySide6 version.
+
+================================================================================
+
+2. Component: LibreOffice (Optional Bundled Portable Runtime & Offline Installer)
+License: Mozilla Public License v2.0 (MPL-2.0) / GNU Lesser General Public License v3.0+
+SPDX: MPL-2.0 AND LGPL-3.0-or-later
+URL: https://www.libreoffice.org/about-us/licenses/
+Source Code URL: https://www.libreoffice.org/about-us/source-code/
+Download Archive: https://download.documentfoundation.org/libreoffice/stable/
+Notice:
+   LibreOffice is Copyright (C) 2000-2026 The Document Foundation and contributors.
+  `libmspub` (Microsoft Publisher import library bundled in LibreOffice) is licensed
+  under MPL-2.0 (https://wiki.documentfoundation.org/DLP/Libraries/libmspub).
+  PUB-Rettung invokes LibreOffice exclusively as an unmodified external subprocess
+  (`soffice.com --headless ...`) over command-line files.
+  When a complete distribution bundle (`PUB-Rettung-Windows-Complete`) includes
+  `runtime/libreoffice/` or `installer/LibreOffice_*_Win_x86-64.msi`:
+  - All original LibreOffice license files (`LICENSE`, `LICENSE.txt`, `LICENSE.html`,
+    `NOTICE`, `CREDITS.fodt`, `readmes/`) are preserved inside `runtime/libreoffice/`.
+  - No LibreOffice source files or binaries are modified; only `program/bootstrap.ini`
+    configures a local `UserInstallation` folder (`$ORIGIN/../Data/settings`) for
+    portable profile isolation.
+  - Complete corresponding source code for any official LibreOffice release is
+    publicly available from The Document Foundation at:
+    https://downloadarchive.documentfoundation.org/libreoffice/old/
+
+================================================================================
+
+3. Optional Python Converter: pdf2docx (not bundled by default)
+License: GNU General Public License v3.0 (GPL-3.0-only) — OPTIONAL USER PLUGIN ONLY
+SPDX: GPL-3.0-only
+URL: https://pypi.org/project/pdf2docx/
+Notice:
+  `pdf2docx` is NOT bundled in `PublisherRescue` or `PUB-Rettung-Windows-Complete`.
+  By default, PUB-Rettung uses its zero-dependency 2-stage LibreOffice pipeline
+  (`draw_pdf_Export` -> `writer_pdf_import` -> `Office Open XML Text`). Only if an
+  end user installs `pdf2docx` in their local Python environment will `docx_engine="auto"`
+  optionally invoke it.

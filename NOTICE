@@ -1,0 +1,13 @@
+PublisherRescue / PUB-Rettung
+Copyright (c) 2026 PublisherRescue contributors
+
+This software is licensed under the MIT License (see LICENSE).
+
+Third-Party Runtime & Optional Bundled Components:
+- PySide6 / Qt for Python (The Qt Company Ltd.) — distributed under LGPL-3.0-only.
+- LibreOffice (The Document Foundation & contributors) — when distributed as a
+  portable folder runtime (`runtime/libreoffice/`) or offline installer (`installer/`),
+  LibreOffice remains a separate work governed by the Mozilla Public License v2.0 (MPL-2.0)
+  and GNU Lesser General Public License v3.0+ (LGPL-3.0-or-later). Full license texts and
+  credits are preserved in `runtime/libreoffice/LICENSE.txt`, `runtime/libreoffice/CREDITS.fodt`,
+  and documented in `THIRD_PARTY_LICENSES.txt`.

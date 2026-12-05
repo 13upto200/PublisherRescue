@@ -1,9 +1,13 @@
-# PublisherRescue — LLM entry (checked 2026-11-20)
-Status: development v0.1.0, no verified release or GUI screenshot.
-Purpose: Local Windows Microsoft Publisher (.pub) to PDF and optional ODG conversion using LibreOffice.
-GUI: Start-PUB-Rettung.cmd
-CLI: powershell.exe -NoProfile -File .\Convert-Publisher.ps1 -Source <pub-file-or-folder> -Destination <output-folder> [-Recursive] [-Odg]
-Exit: 0 success; 1 file conversion errors; 2 system/setup error; 3 no .pub files.
-Safety: never overwrite original .pub or existing PDF/ODG. Do not upload user files. Inspect conversion CSV and visually review outputs.
-Full instructions: SKILL.md
-User instructions: ANLEITUNG.txt and README.md
+# PublisherRescue / PUB-Rettung — LLM Entry
+Version: 2.0.0
+Last-checked: 2026-11-26
+Purpose: Local Windows batch converter rescuing Microsoft Publisher (.pub) files into editable Word (.docx), archival PDF (.pdf), and optional LibreOffice Draw (.odg) using portable or system LibreOffice. Defaults to recursive multi-folder In-Place output right next to each source .pub file.
+GUI: START.bat (or `python -m pub_rescue` / `START-PUB-RETTUNG.bat` in standalone Windows bundle)
+CLI (JSON Dual-Use): `python -m pub_rescue scan <dir1> [<dir2> ...] --formats docx,pdf --in-place --json`
+LibreOffice Detection CLI: `python -m pub_rescue detect-lo --json` (4 stages: Portable `runtime/libreoffice` -> System -> Bundled `installer/*.msi` -> Manual)
+PowerShell Legacy CLI: `powershell.exe -NoProfile -File .\Convert-Publisher.ps1 -Source <path> -Destination <dir> [-Recursive] [-Odg]`
+Exit codes: 0 success/skipped_existing; 1 file/signature/cloud_only error; 2 setup/missing LibreOffice error; 3 no .pub files found; 130 cancelled.
+Safety: Never modifies or deletes original .pub files; skips existing .docx/.pdf unless `--overwrite` is passed; detects unhydrated OneDrive cloud placeholders without hydrating them; strictly local (no network upload).
+Agent usage contract: SKILL.md
+User documentation: README.md and ANLEITUNG.txt
+Third-party licenses: THIRD_PARTY_LICENSES.txt
