@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" width="100%" alt="PublisherRescue banner: rescuing legacy Publisher files into clean PDF and Word documents">
+</p>
+
 # PublisherRescue / PUB-Rettung 2.0
 
 **Lokale Windows-Rettung für Microsoft-Publisher-Dateien (`.pub`) nach Word (`.docx`), PDF und ODG** — stapelweise über beliebig viele Ordner, direkt neben der Originaldatei (*In-Place*) und komplett ohne Microsoft Publisher oder Cloud-Upload.
@@ -70,6 +74,21 @@ python scripts/build_windows_bundle.py `
 - **Zero cloud uploads & strict file safety:** Original `.pub` files are never altered or deleted; existing outputs are skipped unless overwrite is explicitly enabled; unhydrated OneDrive cloud placeholders are flagged safely without triggering unexpected downloads.
 - **4-stage LibreOffice auto-detection:** Automatically prefers a bundled folder-based portable LibreOffice (`runtime/libreoffice/program/soffice.com`) over a system installation, offers a 1-click install button when an offline `.msi` installer is placed in `installer/`, and allows manual `soffice.com` selection.
 - **Dual-Use ready:** Ships a calm PySide6 desktop GUI (`START.bat`) alongside a deterministic JSON CLI (`python -m pub_rescue scan ... --json`), [SKILL.md](SKILL.md), and [llms.txt](llms.txt).
+
+---
+
+## Mit deinem LLM installieren / Install with your LLM
+
+Kopiere diesen Prompt in deinen KI-Assistenten (Claude Code, Codex, Antigravity, Cursor u. a.) / Copy this prompt into your AI coding assistant:
+
+```text
+Installiere und prüfe PublisherRescue lokal aus https://github.com/13upto200/PublisherRescue:
+1. Klone das Repository in einen lokalen Arbeitsordner und lies zuerst llms.txt sowie SKILL.md.
+2. Lege eine isolierte Python-Umgebung (.venv) an und installiere das Paket mit `python -m pip install -e .`.
+3. Prüfe die 4-stufige LibreOffice-Erkennung mit `python -m pub_rescue detect-lo --json` (ohne Beispieldateien zu verändern).
+4. Starte die GUI über `START.bat` (oder führe auf Wunsch einen Testlauf mit `--dry-run` / Kopien in einem separaten Zielordner durch).
+Original-.pub-Dateien niemals verändern, verschieben oder löschen.
+```
 
 ---
 
