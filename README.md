@@ -1,61 +1,94 @@
-# PublisherRescue / PUB-Rettung
+# PublisherRescue / PUB-Rettung 2.0
 
-**Lokale Windows-Rettung für Microsoft Publisher-Dateien (`.pub`)**: Konvertiert stapelweise nach PDF und optional nach ODG, ohne dass Microsoft Publisher funktionieren muss. Die eigentliche Konvertierung übernimmt die lokal installierte **LibreOffice**-Engine.
+**Lokale Windows-Rettung für Microsoft-Publisher-Dateien (`.pub`) nach Word (`.docx`), PDF und ODG** — stapelweise über beliebig viele Ordner, direkt neben der Originaldatei (*In-Place*) und komplett ohne Microsoft Publisher oder Cloud-Upload.
 
-**Status (20.11.2026):** Entwicklungsstand. Die grafische Oberfläche kommt aus dem bestehenden PUB-Rettung-1.0-Prototyp; GUI und CLI benutzen dieselbe PowerShell-Konvertierungsfunktion. Keine Publisher-Rettung wird ohne Sichtprüfung der Ergebnisse als originalgetreu garantiert. Keine MSIX-/Store-/EXE-Veröffentlichung.
+## Highlights in Version 2.0
+
+- **In-Place-Mehrordner-Konvertierung (Standard):** Beliebig viele Ordner per Dialog oder Drag & Drop zur Scan-Liste hinzufügen, auf **„Starten“** klicken — alle Unterordner werden rekursiv nach `*.pub` durchsucht und die konvertierten **`.docx`- und `.pdf`-Dateien direkt neben jeder Mutterdatei** abgelegt.
+- **100 % Sicherheitsgarantie:** Original-`.pub`-Dateien werden niemals verändert, verschoben oder gelöscht. Bereits vorhandene `.docx`/`.pdf`-Dateien werden standardmäßig übersprungen (Überschreiben nur auf ausdrücklichen Wunsch per Checkbox). OneDrive-Cloud-Only-Platzhalter werden erkannt, ohne sie unbeabsichtigt zu hydrieren.
+- **Zweistufige Word-DOCX- & PDF-Engine:** LibreOffice öffnet `.pub`-Dateien über `libmspub` in Draw, erzeugt eine Layout-PDF (`draw_pdf_Export`) und überführt diese automatisch in ein bearbeitbares Word-Dokument (`.docx` via `writer_pdf_import` -> `Office Open XML Text`, optional bevorzugt über `pdf2docx`, falls installiert).
+- **Aufgeräumte PySide6-Desktop-GUI + Dual-Use-CLI (`P-022`):** Ruhige, barrierefreie Oberfläche (Deutsch/Englisch) nach dem Vorbild von `PDFtoPDFocr` sowie identischer Python-CLI-Zugang (`python -m pub_rescue scan ... --json`) und PowerShell-Fallback (`PUB-Rettung.ps1` / `Convert-Publisher.ps1`).
+- **4-stufige LibreOffice-Erkennung & Komplettpaket-Builder:** Erkennt vollautomatisch (1) eine **portable ordnerbasierte LibreOffice-Laufzeit** direkt im Anwendungsordner (`runtime/libreoffice/` oder `LibreOfficePortable/`), (2) die System-Installation, (3) einen mitgelieferten Offline-Installer (`installer/*.msi` mit 1-Klick-Button in der GUI) oder (4) eine manuell gewählte `soffice.com`.
+
+---
 
 ## Deutsch
 
-### Start
+### Schnellstart (Endanwender)
 
-1. LibreOffice installieren: https://de.libreoffice.org/download/download/
-2. Das Projekt als Ordner herunterladen oder den OneDrive-Spiegel öffnen.
-3. `Start-PUB-Rettung.cmd` doppelklicken, um die **grafische Oberfläche** zu starten.
-4. Quellordner und einen **anderen** Zielordner wählen, optional ODG aktivieren und starten.
-5. PDFs gegen die Publisher-Originale prüfen. Originale behalten.
-
-**Voraussetzungen:** Windows 10/11, Windows PowerShell 5.1 (vorinstalliert), LibreOffice. **Python wird nicht benötigt.** Alle Dateien bleiben lokal; kein Cloud-Upload. Die Ausgabe wird nicht überschrieben, der Bericht liegt als CSV im Zielordner. Für OneDrive-Quelldateien: sicherstellen, dass sie vollständig lokal verfügbar sind.
+1. **Komplettpaket (`PUB-Rettung-Windows-Complete`):** Ordner entpacken und `START-PUB-RETTUNG.bat` (bzw. `START.bat`) doppelklicken. Weder Python noch eine separate LibreOffice-Installation sind erforderlich, wenn `runtime\libreoffice\` im Paket enthalten ist.
+2. **Quell-Repository:** `START.bat` oder `Start-PUB-Rettung.cmd` doppelklicken (startet die PySide6-GUI oder fällt ohne Python automatisch auf die integrierte PowerShell-Oberfläche zurück).
+3. Beliebig viele Ordner per **„+ Ordner hinzufügen“** oder Drag & Drop in die Liste legen.
+4. Standardeinstellung prüfen (**Word `.docx` + PDF `.pdf`**, **Neben der Originaldatei ablegen (In-Place)**) und **„Starten“** anklicken.
+5. Erzeugte `.docx`- und `.pdf`-Dateien visuell gegen wichtige Originale prüfen; `.pub`-Originale aufbewahren.
 
 ### Automatisierte / LLM-Bedienung (CLI)
 
 ```powershell
-powershell.exe -NoProfile -File .\Convert-Publisher.ps1 `
-  -Source 'C:\Dokumente\Publisher' `
-  -Destination 'C:\Dokumente\Publisher-gerettet' `
-  -Recursive -Odg
+# Mehrere Ordner rekursiv scannen und .docx + .pdf direkt neben jeder .pub-Datei erzeugen:
+python -m pub_rescue scan "C:\Projekte\Flyer" "C:\Archiv\Vereinshefte" --formats docx,pdf --in-place --json
+
+# Separater Zielordner mit CSV- und JSON-Bericht:
+python -m pub_rescue scan "C:\Projekte\Flyer" --destination "C:\Projekte\Gerettet" --formats docx,pdf,odg --report-csv bericht.csv --report-json bericht.json
+
+# 4-stufige LibreOffice-Erkennung prüfen:
+python -m pub_rescue detect-lo --json
 ```
 
-Auch eine einzelne `.pub`-Datei kann als `-Source` übergeben werden. `-LibreOffice` gibt bei Bedarf den Pfad zu `soffice.com` an. `-TimeoutSeconds` steuert das Zeitlimit pro Export (Standard: 240). Exitcodes: `0` Erfolg oder schon vorhandene valide Ausgabe, `1` Dokument-/Exportfehler, `2` Aufruf-/Systemfehler, `3` keine Publisher-Dateien. Für jede Datei steht das Ergebnis im CSV-Protokoll. Der LLM-Einstieg ist unter [SKILL.md](SKILL.md) und [llms.txt](llms.txt) dokumentiert.
+**Exitcodes:** `0` Erfolg (oder Ausgaben existierten bereits), `1` mindestens ein Datei-/Signaturfehler oder Cloud-Only-Platzhalter, `2` Konfigurations-/Systemfehler (z. B. LibreOffice fehlt), `3` keine `.pub`-Dateien gefunden, `130` Benutzerabbruch. Vollständige Agenten-Dokumentation: [SKILL.md](SKILL.md) und [llms.txt](llms.txt) (Kompatibilitätszeiger: [llm.txt](llm.txt)).
 
-**Eingabeprüfung:** Eine CFB/OLE2-Dateisignatur wird vor dem Export geprüft, damit umbenannte Textdateien nicht fälschlich als erfolgreich gerettet erscheinen. Der Header ist nur eine notwendige Bedingung für die üblichen Publisher-Formate, kein Beweis für ein intaktes Publisher-Dokument. Publisher 1.0 ist nicht abgedeckt.
+Der bisherige PowerShell-CLI-Weg bleibt für reine Windows-Bordmittel-Umgebungen weiterhin kompatibel:
+```powershell
+powershell.exe -NoProfile -File .\Convert-Publisher.ps1 -Source 'C:\Dokumente\Publisher' -Destination 'C:\Dokumente\Publisher-gerettet' -Recursive -Odg
+```
 
-**Grenzen:** LibreOffice unterstützt nicht jeden Publisher-Jahrgang/alle Speziallayouts. Schriften, Textumbruch, Bilder, Ebenen und Seitenzahl können abweichen. ODG ist ein Bearbeitungsversuch, kein verlustfreies PUB-Migrationsformat. Die GUI ist noch nicht mit einem Referenzkorpus unterschiedlicher Publisher-Versionen abgenommen. Ein originalgetreues Rendering kann dieses Werkzeug nicht beweisen.
+### Windows-Komplettpaket mit portablem LibreOffice & Offline-Installer bauen
 
-### Projektdateien
+Mit `scripts/build_windows_bundle.py` (bzw. `scripts\build_windows_bundle.bat`) entsteht ein sofort auslieferbares Komplettpaket inklusive kompilierter `PUB-Rettung.exe`, portabler ordnerbasierter LibreOffice-Kopie (`runtime\libreoffice\program\soffice.com` mit eigenem `Data\settings`-Profil) und optionalem offiziellen Offline-MSI-Installer (`installer\`):
 
-| Datei | Funktion |
-|---|---|
-| `Start-PUB-Rettung.cmd` | Start der Windows-GUI |
-| `PUB-Rettung.ps1` | GUI (Windows Forms) |
-| `PubRettung.Core.ps1` | Gemeinsamer LibreOffice-Export, PDF-Kopf-Prüfung |
-| `Convert-Publisher.ps1` | Stapelverarbeitung über CLI |
-| `tests/` | Syntax-/Vertragstests ohne Publisher-Installation |
-| `ANLEITUNG.txt` | Endanwender-Anleitung |
+```powershell
+python scripts/build_windows_bundle.py `
+  --output-dir "C:\Builds\PUB-Rettung-Windows-Complete" `
+  --bundle-local-libreoffice `
+  --download-installer `
+  --zip
+```
 
-Datenschutz: kein Netzwerkversand durch dieses Programm. LibreOffice wird lokal aufgerufen. Es werden temporäre Arbeitsprofile und ein CSV-Bericht erzeugt; das Programm löscht seine temporären Ordner am Ende und **niemals** die `.pub`-Originale. Vor dem produktiven Einsatz an Kopien einzelner Dokumente prüfen.
+> **Hinweis für Git:** Große Laufzeitdateien (`dist/`, `build/`, `runtime/`, `installer/*.msi`, `installer/*.paf.exe`) sind per `.gitignore` ausgeschlossen und werden niemals ins Git-Repository committet.
+
+### Wichtige fachliche Grenzen
+
+- **Eingabeprüfung:** Vor jeder Konvertierung wird die 8-Byte-CFB/OLE2-Dateisignatur geprüft, damit umbenannte Textdateien nicht fälschlich als gerettet gelten. Publisher 1.0 (vor OLE2) wird nicht unterstützt.
+- **Layout-Treue:** LibreOffice (`libmspub`) unterstützt primär Publisher 98–2010; neuere Jahrgänge und komplexe Mehrspalten-/Schriftlayouts können bei Umbruch, Schriften, Ebenen oder Rahmen abweichen. `.docx` entsteht über PDF-Import in Textrahmen und eignet sich zum Weiterbearbeiten von Texten, ersetzt aber keine manuelle Sichtkontrolle.
+
+---
 
 ## English
 
-**PublisherRescue** is a Windows-only, local batch conversion tool for Microsoft Publisher `.pub` documents to PDF and optionally editable LibreOffice Draw (`.odg`) files. It uses an installed LibreOffice binary, **not Microsoft Publisher**. Neither Python nor a cloud service is required.
+**PublisherRescue / PUB-Rettung 2.0** is a local-first Windows batch rescue utility for Microsoft Publisher (`.pub`) files. Add any number of folders via Drag & Drop, click **Start**, and PublisherRescue recursively scans every subfolder to create editable **Word (`.docx`)** and archival **PDF (`.pdf`)** files **in-place right next to each source `.pub` file** (or optionally in a separate output tree).
 
-Install LibreOffice, then double-click `Start-PUB-Rettung.cmd` for the graphical interface. To automate, run `powershell.exe -NoProfile -File .\Convert-Publisher.ps1 -Source 'C:\Input' -Destination 'C:\Output' -Recursive -Odg`. Existing output files and original `.pub` files are never overwritten. A semicolon-delimited CSV log documents results.
+- **Zero cloud uploads & strict file safety:** Original `.pub` files are never altered or deleted; existing outputs are skipped unless overwrite is explicitly enabled; unhydrated OneDrive cloud placeholders are flagged safely without triggering unexpected downloads.
+- **4-stage LibreOffice auto-detection:** Automatically prefers a bundled folder-based portable LibreOffice (`runtime/libreoffice/program/soffice.com`) over a system installation, offers a 1-click install button when an offline `.msi` installer is placed in `installer/`, and allows manual `soffice.com` selection.
+- **Dual-Use ready:** Ships a calm PySide6 desktop GUI (`START.bat`) alongside a deterministic JSON CLI (`python -m pub_rescue scan ... --json`), [SKILL.md](SKILL.md), and [llms.txt](llms.txt).
 
-**Important:** visual fidelity is **not guaranteed** for all Publisher files, especially newer or complex documents. Open and compare every important PDF. Keep the original `.pub` files. The tool is in development and has **not** been published as a verified binary or Store package. See [SKILL.md](SKILL.md) and [llms.txt](llms.txt) for safe agent usage.
+---
+
+## Projektdateien / Project Structure
+
+| Datei / Ordner | Funktion |
+|---|---|
+| `START.bat` / `Start-PUB-Rettung.cmd` | Reiner ASCII-Starter (startet Bundle-EXE -> PySide6-GUI -> PowerShell-Fallback) |
+| `pub_rescue/` | Gemeinsamer Python-Kern (`core.py`, `libreoffice.py`), PySide6-GUI (`gui.py`) & CLI (`cli.py`) |
+| `scripts/build_windows_bundle.py` | Erzeugt das Komplettpaket inkl. PyInstaller-EXE, portablem LibreOffice & Offline-Installer |
+| `PUB-Rettung.ps1` / `PubRettung.Core.ps1` / `Convert-Publisher.ps1` | Kompatible Windows-PowerShell-5.1-Schnittstelle |
+| `SKILL.md` / `llms.txt` / `llm.txt` | Produkt-Skill & maschinenlesbarer Einstieg für KI-Agenten (`P-022`) |
+| `THIRD_PARTY_LICENSES.txt` / `NOTICE` | Lizenzhinweise für PySide6 (`LGPL-3.0`) und gebündeltes LibreOffice (`MPL-2.0` / `LGPL-3.0+`) |
+| `tests/` | Automatisierte `pytest`-Suite (inkl. Headless-LibreOffice-E2E & `QT_QPA_PLATFORM=offscreen` GUI-Smoke) + PowerShell-Syntaxtests |
 
 ## References / Quellen
 
 - Microsoft Publisher retirement: https://support.microsoft.com/de-de/publisher/microsoft-publisher-will-no-longer-be-supported-after-october-2026
-- LibreOffice publisher import: https://blog.documentfoundation.org/blog/2026/10/14/libreoffice-come-to-the-rescue-of-microsoft-publisher-users/
-- LibreOffice command-line parameters: https://help.libreoffice.org/latest/de/text/shared/guide/start_parameters.html
+- LibreOffice Publisher import: https://blog.documentfoundation.org/blog/2026/10/14/libreoffice-come-to-the-rescue-of-microsoft-publisher-users/
+- LibreOffice CLI parameters: https://help.libreoffice.org/latest/de/text/shared/guide/start_parameters.html
 
-License: [MIT](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+License: [MIT](LICENSE) · Third-Party Notices: [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) · Contributions: [CONTRIBUTING.md](CONTRIBUTING.md) · Security: [SECURITY.md](SECURITY.md).

@@ -1,2 +1,2 @@
-# No Python dependency is required for end users.
-# Runtime: Windows PowerShell 5.1 and LibreOffice installed separately.
+# Desktop GUI dependency (core CLI `pub_rescue.core` and PowerShell fallback run on stdlib / Windows built-ins; standalone bundle requires no Python):
+PySide6>=6.5.0
