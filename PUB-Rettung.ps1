@@ -1,5 +1,8 @@
 ﻿#requires -Version 5.1
 # Dieses GUI verwendet die gemeinsame Konvertierungslogik von PubRettung.Core.ps1.
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
 . (Join-Path $PSScriptRoot "PubRettung.Core.ps1")
 
 # ------------------------- Benutzeroberfläche -------------------------
@@ -124,9 +127,7 @@ $browseSrc.Add_Click({
     if ($selection) {
         $srcBox.Text = $selection
         if (-not $script:DestinationManuallyChosen) {
-            $parent = Split-Path -Path $selection -Parent
-            if (-not $parent) { $parent = [Environment]::GetFolderPath('Desktop') }
-            $dstBox.Text = Join-Path $parent ((Split-Path -Path $selection -Leaf) + '-gerettet')
+            $dstBox.Text = Get-DefaultDestinationPath -SourceFolder $selection
         }
     }
 })
@@ -139,13 +140,19 @@ $browseDst.Add_Click({
 })
 $browseLo.Add_Click({
     $dialog = New-Object System.Windows.Forms.OpenFileDialog
-    $dialog.Title = 'LibreOffice soffice.com oder soffice.exe auswählen'
-    $dialog.Filter = 'LibreOffice (soffice.com / soffice.exe)|soffice.com;soffice.exe|Alle Dateien|*.*'
-    if ($loBox.Text -and (Test-Path -LiteralPath $loBox.Text)) {
-        $dialog.InitialDirectory = Split-Path -Path $loBox.Text -Parent
+    try {
+        $dialog.Title = 'LibreOffice soffice.com oder soffice.exe auswählen'
+        $dialog.Filter = 'LibreOffice (soffice.com / soffice.exe)|soffice.com;soffice.exe|Alle Dateien|*.*'
+        if ($loBox.Text) {
+            try {
+                $normLo = Resolve-NormalizedPath -Path $loBox.Text
+                if ([System.IO.File]::Exists($normLo)) { $dialog.InitialDirectory = Split-Path -Path $normLo -Parent }
+            } catch { }
+        }
+        if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $loBox.Text = $dialog.FileName }
+    } finally {
+        $dialog.Dispose()
     }
-    if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $loBox.Text = $dialog.FileName }
-    $dialog.Dispose()
 })
 $cancelBtn.Add_Click({
     $script:CancelRequested = $true
@@ -165,7 +172,8 @@ $goBtn.Add_Click({
     $src = $srcBox.Text.Trim().Trim('"')
     $dst = $dstBox.Text.Trim().Trim('"')
     $office = $loBox.Text.Trim().Trim('"')
-    if (-not (Test-Path -LiteralPath $src -PathType Container)) {
+    if ($src) { try { $src = Resolve-NormalizedPath -Path $src } catch { $src = '' } }
+    if (-not $src -or -not [System.IO.Directory]::Exists($src)) {
         [System.Windows.Forms.MessageBox]::Show('Bitte einen existierenden Quellordner wählen.', 'Quellordner fehlt') | Out-Null
         return
     }
@@ -173,7 +181,14 @@ $goBtn.Add_Click({
         [System.Windows.Forms.MessageBox]::Show('Bitte einen Zielordner eingeben oder wählen.', 'Zielordner fehlt') | Out-Null
         return
     }
-    if (-not (Test-Path -LiteralPath $office -PathType Leaf)) {
+    $dstValidation = Test-SafeDestinationPath -SourcePath $src -DestinationPath $dst -SourceIsFile $false -Recursive ([bool]$subfoldersCheck.Checked)
+    if (-not $dstValidation.Ok) {
+        [System.Windows.Forms.MessageBox]::Show($dstValidation.Message, 'Ungültiger Zielordner') | Out-Null
+        return
+    }
+    $dst = Resolve-NormalizedPath -Path $dst
+    if ($office) { try { $office = Resolve-NormalizedPath -Path $office } catch { $office = '' } }
+    if (-not $office -or -not [System.IO.File]::Exists($office)) {
         [System.Windows.Forms.MessageBox]::Show('LibreOffice wurde nicht gefunden. Bitte von www.libreoffice.org installieren und danach soffice.com auswählen.', 'LibreOffice fehlt') | Out-Null
         return
     }
@@ -190,10 +205,11 @@ $goBtn.Add_Click({
     $dstBox.Enabled = $false
     $loBox.Enabled = $false
     $tempRoot = ''
+    $uiPump = { [System.Windows.Forms.Application]::DoEvents() }
 
     try {
-        $src = [System.IO.Path]::GetFullPath($src)
-        $dst = [System.IO.Path]::GetFullPath($dst)
+        $src = Resolve-NormalizedPath -Path $src
+        $dst = Resolve-NormalizedPath -Path $dst
         [System.IO.Directory]::CreateDirectory($dst) | Out-Null
 
         $script:LogBox.Clear()
@@ -223,6 +239,7 @@ $goBtn.Add_Click({
         $ok = 0
         $fail = 0
         $skipped = 0
+        $invalidExisting = 0
         $odgOk = 0
         $odgFail = 0
         $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('PUB-Rettung-' + [guid]::NewGuid().ToString('N'))
@@ -235,36 +252,73 @@ $goBtn.Add_Click({
             [System.Windows.Forms.Application]::DoEvents()
             if ($script:CancelRequested) { break }
             $file = $files[$i]
-            $relativeDir = $file.DirectoryName.Substring($src.TrimEnd('\').Length).TrimStart('\')
-            # Spezialfall Wurzel eines Laufwerks: C:\ hat einen abschließenden Backslash.
-            if ($file.DirectoryName -eq $src.TrimEnd('\')) { $relativeDir = '' }
-            $outSubdir = $dst
-            if ($relativeDir) { $outSubdir = Join-Path $dst $relativeDir }
+            $relativeDir = Get-RelativeSubdirectory -RootFolder $src -FileDirectory $file.DirectoryName
+            $outSubdir = if ($relativeDir) { Join-Path $dst $relativeDir } else { $dst }
             $baseName = [System.IO.Path]::GetFileNameWithoutExtension($file.Name)
             $pdfDest = Join-Path $outSubdir ($baseName + '.pdf')
             $odgDest = Join-Path $outSubdir ($baseName + '.odg')
             $odgStatus = 'nicht gewählt'
             $message = ''
-            if (-not (Test-PublisherSignature $file.FullName)) {
-                $fail++
-                $message = 'Keine typische Publisher-/OLE2-Dateisignatur: Datei ist moeglicherweise kein Publisher-Dokument oder ein sehr altes, hier nicht unterstuetztes Format. Original unveraendert.'
-                Append-Status ('  FORMAT-WARNUNG: ' + $message)
-                Add-Row $rows $file.FullName $pdfDest 'ungültig/prüfen' $odgDest 'nicht versucht' $message
-                $progress.Value = $i + 1
-                continue
-            }
-            $pdfNeeded = -not (Test-Path -LiteralPath $pdfDest -PathType Leaf)
-            $odgNeeded = $odgCheck.Checked -and -not (Test-Path -LiteralPath $odgDest -PathType Leaf)
-            $pdfStatus = if ($pdfNeeded) { 'ausstehend' } elseif (Test-PdfHeader $pdfDest) { 'bestehend' } else { 'bestehend/prüfen' }
-            if ($pdfStatus -eq 'bestehend/prüfen') {
-                $message = 'Die bestehende PDF hat keinen gültigen PDF-Dateikopf. Sie wurde nicht überschrieben.'
-            }
 
             $stat.Text = "Dokument $($i + 1) von $total : $($file.Name)"
             Append-Status "[$($i + 1)/$total] $($file.FullName)"
+
+            $inputCheck = Inspect-PublisherInput -Path $file.FullName
+            if ($inputCheck.Status -ne 'ok') {
+                $fail++
+                $pdfStatus = switch ($inputCheck.Status) {
+                    'cloud_placeholder' { 'offline/prüfen' }
+                    'io_error'          { 'lesefehler' }
+                    default             { 'ungültig/prüfen' }
+                }
+                $message = $inputCheck.Message
+                Append-Status ('  EINGABE-WARNUNG: ' + $message)
+                Add-Row $rows $file.FullName $pdfDest $pdfStatus $odgDest 'nicht versucht' $message
+                $progress.Value = $i + 1
+                continue
+            }
+
+            $pdfIsDir = [System.IO.Directory]::Exists($pdfDest)
+            $odgIsDir = $odgCheck.Checked -and [System.IO.Directory]::Exists($odgDest)
+            $pdfNeeded = (-not $pdfIsDir) -and (-not [System.IO.File]::Exists($pdfDest))
+            $odgNeeded = $odgCheck.Checked -and (-not $odgIsDir) -and (-not [System.IO.File]::Exists($odgDest))
+
+            if ($pdfIsDir) {
+                $pdfStatus = 'fehler'
+                $fail++
+                $message = "Am PDF-Zielpfad existiert bereits ein gleichnamiger Ordner: $pdfDest"
+                Append-Status ('  PDF-FEHLER: ' + $message)
+            } elseif ($pdfNeeded) {
+                $pdfStatus = 'ausstehend'
+            } elseif (Test-PdfHeader $pdfDest) {
+                $pdfStatus = 'bestehend'
+            } else {
+                $pdfStatus = 'bestehend/prüfen'
+                $invalidExisting++
+                $message = 'Die bestehende PDF hat keinen gültigen PDF-Dateikopf. Sie wurde nicht überschrieben.'
+                Append-Status ('  PRÜFHINWEIS: ' + $message)
+            }
+
+            if ($odgCheck.Checked -and (-not $odgNeeded)) {
+                if ($odgIsDir) {
+                    $odgStatus = 'fehler'
+                    $odgFail++
+                    $odgMsg = "Am ODG-Zielpfad existiert bereits ein gleichnamiger Ordner: $odgDest"
+                    $message = ($message + ' ODG: ' + $odgMsg).Trim()
+                    Append-Status ('  ODG-FEHLER: ' + $odgMsg)
+                } elseif (Test-OdgHeader $odgDest) {
+                    $odgStatus = 'bestehend'
+                } else {
+                    $odgStatus = 'bestehend/prüfen'
+                    $invalidExisting++
+                    $odgMsg = 'Die bestehende ODG hat keinen gültigen ODG-/ZIP-Dateikopf. Sie wurde nicht überschrieben.'
+                    $message = ($message + ' ODG: ' + $odgMsg).Trim()
+                    Append-Status ('  PRÜFHINWEIS: ' + $odgMsg)
+                }
+            }
+
             if (-not $pdfNeeded -and -not $odgNeeded) {
-                $skipped++
-                $odgStatus = if ($odgCheck.Checked) { 'bestehend' } else { 'nicht gewählt' }
+                if (-not $pdfIsDir -and -not $odgIsDir) { $skipped++ }
                 Append-Status '  Übersprungen: Ausgabedateien existieren bereits.'
                 Add-Row $rows $file.FullName $pdfDest $pdfStatus $odgDest $odgStatus (($message + ' Keine Datei überschrieben').Trim())
                 $progress.Value = $i + 1
@@ -272,14 +326,17 @@ $goBtn.Add_Click({
             }
 
             try {
+                if ([System.IO.File]::Exists($outSubdir)) {
+                    throw "Zielunterordner wird durch eine bestehende Datei blockiert: $outSubdir"
+                }
                 [System.IO.Directory]::CreateDirectory($outSubdir) | Out-Null
                 $stageDir = Join-Path $tempRoot ('document-' + ($i + 1).ToString('D6'))
                 [System.IO.Directory]::CreateDirectory($stageDir) | Out-Null
                 if ($pdfNeeded) {
                     $res = Invoke-LocalConversion -OfficeExe $office -ProfileUri $profileUri -InputFile $file.FullName `
-                        -StageFolder $stageDir -Format 'pdf:draw_pdf_Export' -ExpectedFile ($baseName + '.pdf')
+                        -StageFolder $stageDir -Format 'pdf:draw_pdf_Export' -ExpectedFile ($baseName + '.pdf') -OnTick $uiPump
                     if ($res.Status -eq 'ok') {
-                        Move-Item -LiteralPath $res.File -Destination $pdfDest -ErrorAction Stop
+                        [System.IO.File]::Move($res.File, $pdfDest)
                         $pdfStatus = 'ok'
                         $ok++
                         Append-Status '  PDF: erfolgreich.'
@@ -288,21 +345,21 @@ $goBtn.Add_Click({
                         $message = $res.Message
                     } else {
                         $pdfStatus = 'fehler'
-                        $message = $res.Message
+                        $message = ($message + ' ' + $res.Message).Trim()
                         $fail++
-                        Append-Status ('  PDF-FEHLER: ' + $message)
+                        Append-Status ('  PDF-FEHLER: ' + $res.Message)
                     }
-                } else {
+                } elseif (-not $pdfIsDir) {
                     $skipped++
                     Append-Status ('  PDF existiert; wird nicht überschrieben. Status: ' + $pdfStatus)
                 }
-                if ($odgCheck.Checked) {
-                    if ($odgNeeded -and -not $script:CancelRequested) {
+                if ($odgCheck.Checked -and $odgNeeded) {
+                    if (-not $script:CancelRequested) {
                         try {
                             $res2 = Invoke-LocalConversion -OfficeExe $office -ProfileUri $profileUri -InputFile $file.FullName `
-                                -StageFolder $stageDir -Format 'odg:draw8' -ExpectedFile ($baseName + '.odg')
+                                -StageFolder $stageDir -Format 'odg:draw8' -ExpectedFile ($baseName + '.odg') -OnTick $uiPump
                             if ($res2.Status -eq 'ok') {
-                                Move-Item -LiteralPath $res2.File -Destination $odgDest -ErrorAction Stop
+                                [System.IO.File]::Move($res2.File, $odgDest)
                                 $odgStatus = 'ok'
                                 $odgOk++
                                 Append-Status '  ODG: erfolgreich (bearbeitbares Format).'
@@ -320,16 +377,20 @@ $goBtn.Add_Click({
                             $message = ($message + ' ODG: ' + $_.Exception.Message).Trim()
                             Append-Status ('  ODG-WARNUNG: ' + $_.Exception.Message)
                         }
-                    } elseif (-not $odgNeeded) {
-                        $odgStatus = 'bestehend'
                     } else {
                         $odgStatus = 'abgebrochen'
                     }
                 }
             } catch {
-                if ($pdfStatus -ne 'ok' -and $pdfStatus -ne 'bestehend' -and $pdfStatus -ne 'bestehend/prüfen' -and $pdfStatus -ne 'fehler') {
+                if ($pdfStatus -eq 'ausstehend') {
                     $pdfStatus = 'fehler'
                     $fail++
+                    if ($odgCheck.Checked -and $odgNeeded -and $odgStatus -eq 'nicht gewählt') {
+                        $odgStatus = 'nicht versucht'
+                    }
+                } elseif ($odgCheck.Checked -and $odgNeeded -and $odgStatus -eq 'nicht gewählt') {
+                    $odgStatus = 'fehler'
+                    $odgFail++
                 }
                 $message = ($message + ' ' + $_.Exception.Message).Trim()
                 Append-Status ('  FEHLER: ' + $_.Exception.Message)
@@ -338,11 +399,11 @@ $goBtn.Add_Click({
             $progress.Value = $i + 1
         }
 
-        $logName = 'PUB-Rettung-Protokoll-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.csv'
+        $logName = 'PUB-Rettung-Protokoll-' + (Get-Date).ToString('yyyyMMdd-HHmmssfff') + '.csv'
         $csvPath = Join-Path $dst $logName
         $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Delimiter ';' -Encoding UTF8
         Append-Status "Protokoll: $csvPath"
-        $stat.Text = "Fertig. Neue PDFs: $ok | Fehler: $fail | Bereits vorhanden: $skipped | Neue ODGs: $odgOk | ODG-Fehler: $odgFail"
+        $stat.Text = "Fertig. Neue PDFs: $ok | Fehler: $fail | Bereits vorhanden: $skipped | Zu prüfen: $invalidExisting | Neue ODGs: $odgOk | ODG-Fehler: $odgFail"
         if ($script:CancelRequested) {
             $stat.Text = 'Abgebrochen. Bis dahin erzeugte Ergebnisse sind gespeichert. ' + $stat.Text
         }
@@ -356,7 +417,7 @@ $goBtn.Add_Click({
         $stat.Text = 'Konvertierung mit Fehler beendet. Details im Fenster.'
         [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Fehler') | Out-Null
     } finally {
-        if ($tempRoot -and (Test-Path -LiteralPath $tempRoot)) {
+        if ($tempRoot -and [System.IO.Directory]::Exists($tempRoot)) {
             Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
         $script:IsBusy = $false

@@ -37,21 +37,26 @@ $pdfErrors = 0
 $odgErrors = 0
 $invalidExists = 0
 try {
-    $sourcePath = [IO.Path]::GetFullPath($Source)
-    $destinationPath = [IO.Path]::GetFullPath($Destination)
-    if (-not (Test-Path -LiteralPath $sourcePath)) { throw "Quelle nicht gefunden: $sourcePath" }
-    if (-not $LibreOffice) { $LibreOffice = Find-LibreOffice }
-    if (-not $LibreOffice -or -not (Test-Path -LiteralPath $LibreOffice -PathType Leaf)) {
+    $sourcePath = Resolve-NormalizedPath -Path $Source
+    $destinationPath = Resolve-NormalizedPath -Path $Destination
+    $oneFile = [IO.File]::Exists($sourcePath)
+    $isDir = [IO.Directory]::Exists($sourcePath)
+    if (-not $oneFile -and -not $isDir) { throw "Quelle nicht gefunden: $sourcePath" }
+
+    $destCheck = Test-SafeDestinationPath -SourcePath $sourcePath -DestinationPath $destinationPath -SourceIsFile $oneFile -Recursive ([bool]$Recursive)
+    if (-not $destCheck.Ok) { throw $destCheck.Message }
+
+    if ($LibreOffice) { $LibreOffice = Resolve-NormalizedPath -Path $LibreOffice } else { $LibreOffice = Find-LibreOffice }
+    if (-not $LibreOffice -or -not [IO.File]::Exists($LibreOffice)) {
         throw 'LibreOffice fehlt. Installieren Sie LibreOffice und/oder verwenden Sie -LibreOffice <Pfad-zu-soffice.com>.'
     }
-    $oneFile = Test-Path -LiteralPath $sourcePath -PathType Leaf
     if ($oneFile) {
         if ([IO.Path]::GetExtension($sourcePath) -ine '.pub') { throw 'Die Quelldatei muss die Erweiterung .pub haben.' }
         $root = Split-Path -Path $sourcePath -Parent
-        $files = @(Get-Item -LiteralPath $sourcePath)
+        $files = @([IO.FileInfo]::new($sourcePath))
     } else {
         $root = $sourcePath
-        $scanArgs = @{ LiteralPath=$sourcePath; Filter='*.pub'; File=$true; ErrorAction='Stop' }
+        $scanArgs = @{ LiteralPath = $sourcePath; Filter = '*.pub'; File = $true; ErrorAction = 'Stop' }
         if ($Recursive) { $scanArgs.Recurse = $true }
         $files = @(Get-ChildItem @scanArgs | Where-Object { $_.Extension -ieq '.pub' -and -not $_.Name.StartsWith('~$') } | Sort-Object FullName)
     }
@@ -64,48 +69,103 @@ try {
     $profileUri = ([Uri]::new($profileDir)).AbsoluteUri
 
     foreach ($file in $files) {
-        $relativeDir = $file.DirectoryName.Substring($root.TrimEnd('\').Length).TrimStart('\')
-        $targetDir = $destinationPath
-        if ($relativeDir) { $targetDir = Join-Path $destinationPath $relativeDir }
-        [IO.Directory]::CreateDirectory($targetDir) | Out-Null
         $stem = [IO.Path]::GetFileNameWithoutExtension($file.Name)
+        $relativeDir = Get-RelativeSubdirectory -RootFolder $root -FileDirectory $file.DirectoryName
+        $targetDir = if ($relativeDir) { Join-Path $destinationPath $relativeDir } else { $destinationPath }
         $pdfPath = Join-Path $targetDir ($stem + '.pdf')
         $odgPath = Join-Path $targetDir ($stem + '.odg')
         $pdfStatus = 'ausstehend'
-        $odgStatus = 'nicht gewählt'
+        $odgStatus = if ($Odg) { 'ausstehend' } else { 'nicht gewählt' }
         $note = ''
-        if (-not (Test-PublisherSignature $file.FullName)) {
-            $pdfErrors++
-            $pdfStatus = 'ungültig/prüfen'
-            $note = 'Keine typische Publisher-/OLE2-Dateisignatur; keine Konvertierung versucht.'
-            Add-Result -Rows $rows -InputPath $file.FullName -Pdf $pdfPath -PdfStatus $pdfStatus -OdgPath $odgPath -OdgStatus 'nicht versucht' -Note $note
-            Write-Output "[$pdfStatus] $($file.Name): $note"
-            continue
-        }
-        $stage = Join-Path $temporaryRoot ([guid]::NewGuid().ToString('N'))
-        [IO.Directory]::CreateDirectory($stage) | Out-Null
-        if (Test-Path -LiteralPath $pdfPath -PathType Leaf) {
-            if (Test-PdfHeader $pdfPath) { $pdfStatus = 'bestehend' }
-            else { $pdfStatus = 'bestehend/prüfen'; $invalidExists++; $note = 'Bestehende Datei hat keinen gültigen PDF-Header.' }
-        } else {
-            $r = Invoke-LocalConversion -OfficeExe $LibreOffice -ProfileUri $profileUri -InputFile $file.FullName `
-                -StageFolder $stage -Format 'pdf:draw_pdf_Export' -ExpectedFile ($stem + '.pdf') -TimeoutSeconds $TimeoutSeconds
-            if ($r.Status -eq 'ok') {
-                Move-Item -LiteralPath $r.File -Destination $pdfPath -ErrorAction Stop
-                $pdfStatus = 'ok'
-            } else { $pdfStatus = 'fehler'; $pdfErrors++; $note = $r.Message }
-        }
-        if ($Odg) {
-            if (Test-Path -LiteralPath $odgPath -PathType Leaf) { $odgStatus = 'bestehend' }
-            else {
-                $r = Invoke-LocalConversion -OfficeExe $LibreOffice -ProfileUri $profileUri -InputFile $file.FullName `
-                    -StageFolder $stage -Format 'odg:draw8' -ExpectedFile ($stem + '.odg') -TimeoutSeconds $TimeoutSeconds
-                if ($r.Status -eq 'ok') {
-                    Move-Item -LiteralPath $r.File -Destination $odgPath -ErrorAction Stop
-                    $odgStatus = 'ok'
-                } else { $odgStatus = 'fehler'; $odgErrors++; $note = ($note + ' ODG: ' + $r.Message).Trim() }
+
+        try {
+            $inputCheck = Inspect-PublisherInput -Path $file.FullName
+            if ($inputCheck.Status -ne 'ok') {
+                $pdfErrors++
+                $pdfStatus = switch ($inputCheck.Status) {
+                    'cloud_placeholder' { 'offline/prüfen' }
+                    'io_error'          { 'lesefehler' }
+                    default             { 'ungültig/prüfen' }
+                }
+                $note = $inputCheck.Message
+                Add-Result -Rows $rows -InputPath $file.FullName -Pdf $pdfPath -PdfStatus $pdfStatus -OdgPath $odgPath -OdgStatus 'nicht versucht' -Note $note
+                Write-Output "[$pdfStatus] $($file.Name): $note"
+                continue
             }
+
+            if ([IO.File]::Exists($targetDir)) {
+                throw "Zielunterordner wird durch eine bestehende Datei blockiert: $targetDir"
+            }
+            [IO.Directory]::CreateDirectory($targetDir) | Out-Null
+            $stage = ''
+
+            if ([IO.Directory]::Exists($pdfPath)) {
+                $pdfStatus = 'fehler'
+                $pdfErrors++
+                $note = "Am PDF-Zielpfad existiert bereits ein gleichnamiger Ordner: $pdfPath"
+            } elseif ([IO.File]::Exists($pdfPath)) {
+                if (Test-PdfHeader $pdfPath) {
+                    $pdfStatus = 'bestehend'
+                } else {
+                    $pdfStatus = 'bestehend/prüfen'
+                    $invalidExists++
+                    $note = 'Bestehende Datei hat keinen gültigen PDF-Header.'
+                }
+            } else {
+                if (-not $stage) { $stage = Join-Path $temporaryRoot ([guid]::NewGuid().ToString('N')); [IO.Directory]::CreateDirectory($stage) | Out-Null }
+                $r = Invoke-LocalConversion -OfficeExe $LibreOffice -ProfileUri $profileUri -InputFile $file.FullName `
+                    -StageFolder $stage -Format 'pdf:draw_pdf_Export' -ExpectedFile ($stem + '.pdf') -TimeoutSeconds $TimeoutSeconds
+                if ($r.Status -eq 'ok') {
+                    [IO.File]::Move($r.File, $pdfPath)
+                    $pdfStatus = 'ok'
+                } else {
+                    $pdfStatus = 'fehler'
+                    $pdfErrors++
+                    $note = $r.Message
+                }
+            }
+
+            if ($Odg) {
+                if ([IO.Directory]::Exists($odgPath)) {
+                    $odgStatus = 'fehler'
+                    $odgErrors++
+                    $note = ($note + " ODG: Am ODG-Zielpfad existiert bereits ein gleichnamiger Ordner: $odgPath").Trim()
+                } elseif ([IO.File]::Exists($odgPath)) {
+                    if (Test-OdgHeader $odgPath) {
+                        $odgStatus = 'bestehend'
+                    } else {
+                        $odgStatus = 'bestehend/prüfen'
+                        $invalidExists++
+                        $note = ($note + ' ODG: Bestehende Datei hat keinen gültigen ODG-/ZIP-Header.').Trim()
+                    }
+                } else {
+                    if (-not $stage) { $stage = Join-Path $temporaryRoot ([guid]::NewGuid().ToString('N')); [IO.Directory]::CreateDirectory($stage) | Out-Null }
+                    $rOdg = Invoke-LocalConversion -OfficeExe $LibreOffice -ProfileUri $profileUri -InputFile $file.FullName `
+                        -StageFolder $stage -Format 'odg:draw8' -ExpectedFile ($stem + '.odg') -TimeoutSeconds $TimeoutSeconds
+                    if ($rOdg.Status -eq 'ok') {
+                        [IO.File]::Move($rOdg.File, $odgPath)
+                        $odgStatus = 'ok'
+                    } else {
+                        $odgStatus = 'fehler'
+                        $odgErrors++
+                        $note = ($note + ' ODG: ' + $rOdg.Message).Trim()
+                    }
+                }
+            }
+        } catch {
+            if ($pdfStatus -eq 'ausstehend') {
+                $pdfStatus = 'fehler'
+                $pdfErrors++
+            } elseif ($Odg -and $odgStatus -eq 'ausstehend') {
+                $odgStatus = 'fehler'
+                $odgErrors++
+            } else {
+                $pdfErrors++
+            }
+            if ($Odg -and $odgStatus -eq 'ausstehend') { $odgStatus = 'nicht versucht' }
+            $note = ($note + ' ' + $_.Exception.Message).Trim()
         }
+
         Add-Result -Rows $rows -InputPath $file.FullName -Pdf $pdfPath -PdfStatus $pdfStatus `
             -OdgPath $odgPath -OdgStatus $odgStatus -Note $note
         Write-Output "[$pdfStatus/$odgStatus] $($file.Name) $note"
@@ -113,14 +173,14 @@ try {
     $report = Join-Path $destinationPath ('PUB-Rettung-Protokoll-' + (Get-Date).ToString('yyyyMMdd-HHmmssfff') + '.csv')
     $rows | Export-Csv -LiteralPath $report -Delimiter ';' -NoTypeInformation -Encoding UTF8
     Write-Output "Bericht: $report"
-    Write-Output "Dateien: $($files.Count); PDF-Fehler: $pdfErrors; ODG-Fehler: $odgErrors; vorhandene PDFs zu prüfen: $invalidExists"
+    Write-Output "Dateien: $($files.Count); PDF-Fehler: $pdfErrors; ODG-Fehler: $odgErrors; vorhandene Ausgaben zu prüfen: $invalidExists"
     if (($pdfErrors + $odgErrors + $invalidExists) -gt 0) { exit 1 }
     exit 0
 } catch {
     [Console]::Error.WriteLine('PUB-Rettung: ' + $_.Exception.Message)
     exit 2
 } finally {
-    if ($temporaryRoot -and (Test-Path -LiteralPath $temporaryRoot)) {
+    if ($temporaryRoot -and [IO.Directory]::Exists($temporaryRoot)) {
         Remove-Item -LiteralPath $temporaryRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
