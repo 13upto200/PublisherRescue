@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Security (2026-12-20)
+- Reject symlinks and NTFS mount-point junctions fail-closed across the full ancestor chain (`is_link_or_junction()`, `has_link_or_junction_in_chain()`) before path resolution in `inspect_input_file()`, `scan_sources()`, `resolve_output_paths()`, `_publish_staged_file()`, `write_csv_report()`, `write_json_report()`, LibreOffice discovery/installer helpers, and GUI/CLI wrappers, preventing outbound UNC/SMB metadata traversal and In-Place output clobbering outside scanned folders while remaining transparent to OneDrive Files On-Demand attributes.
+- Classify output directory collisions (e.g. an existing `Flyer.pdf/` folder) as `"error"` instead of `"skipped_existing"`, write CSV/JSON reports atomically via `.tmp` + `os.replace()`, and pass canonical resolved source paths to `soffice`.
+- Add a 32 MiB bounded ZIP stream cap (`MAX_XML_ENTRY_BYTES`), fail-safe handling for corrupt/encrypted ZIP streams and unsupported XML encodings, and strict XML DTD/entity rejection (`<!DOCTYPE` / `<!ENTITY`) in `is_valid_docx_file()`, `extract_docx_plain_text()`, and `is_valid_odg_file()`, and neutralize spreadsheet formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n` including Unicode leading whitespace, `CWE-1236`) in `write_csv_report()`.
+- Restrict bundled offline installer discovery/execution (`INSTALLER_GLOB_PATTERNS`, `launch_bundled_installer()`) and manual `soffice` resolution (`resolve_manual_soffice()`) to genuine `LibreOffice*` installers and `soffice`/`libreoffice` binaries.
+- Enforce MIT/GPL frozen-bundle license isolation by disabling `pdf2docx` (`GPL-3.0-only` / `PyMuPDF` `AGPL-3.0`) under `sys.frozen` and excluding `pdf2docx`, `fitz`, and `pymupdf` in `PUB-Rettung.spec`; bump `dev` floor to `pytest>=9.1.1` (`GHSA-6w46-j5rx-g56g` / `CVE-2025-7117`), document `PyInstaller` (`GPL-2.0-or-later WITH Bootloader-exception`) in `THIRD_PARTY_LICENSES.txt`, and harden `.gitignore` against sync-conflict and lock-guard artifacts.
+
 ### Fixed (2026-11-21)
 - Prevented `StandardOutput`/`StandardError` pipe buffer deadlocks in `Invoke-LocalConversion` (`PubRettung.Core.ps1`) when LibreOffice emits >4 KB of console output by draining both streams asynchronously before awaiting process exit and decoupling the WinForms UI pump via an optional `-OnTick` callback.
 - Added `Test-OdgHeader` (ZIP local header + central directory check) so corrupt or non-ZIP `.odg` exports and pre-existing broken `.odg` files are flagged (`error` / `bestehend/prüfen`, exit code `1`) instead of being reported as valid.

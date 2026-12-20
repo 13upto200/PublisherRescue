@@ -64,7 +64,9 @@ from .i18n import (
 from .libreoffice import (
     LibreOfficeDetection,
     detect_libreoffice,
+    has_link_or_junction_in_chain,
     launch_bundled_installer,
+    resolve_manual_soffice,
 )
 
 
@@ -72,7 +74,7 @@ def _open_local_path(path: str | Path | None) -> bool:
     if not path:
         return False
     target = Path(str(path).strip().strip("\"'"))
-    if not target.exists():
+    if has_link_or_junction_in_chain(target) or not target.exists():
         return False
     return QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.resolve())))
 
@@ -183,7 +185,7 @@ class PublisherRescueWindow(QWidget):
         allow_odg_input: bool = False,
     ) -> None:
         super().__init__()
-        self._app_root = Path(app_root).resolve() if app_root is not None else None
+        self._app_root = Path(app_root) if app_root is not None else None
         self._include_system_lo = include_system_lo
         self._allow_odg_input = allow_odg_input
         self._manual_soffice: str | None = None
@@ -195,7 +197,7 @@ class PublisherRescueWindow(QWidget):
         saved_lang = cfg.get("ui_language", "de")
         set_language(saved_lang if saved_lang in SUPPORTED_LANGUAGES else "de")
         saved_manual = cfg.get("manual_soffice_path")
-        if isinstance(saved_manual, str) and saved_manual.strip() and Path(saved_manual).is_file():
+        if isinstance(saved_manual, str) and saved_manual.strip() and resolve_manual_soffice(saved_manual) is not None:
             self._manual_soffice = saved_manual.strip()
 
         self.resize(860, 680)
@@ -538,7 +540,10 @@ class PublisherRescueWindow(QWidget):
         if not cleaned:
             return False
         try:
-            resolved = Path(os.path.expandvars(os.path.expanduser(cleaned))).resolve()
+            raw_candidate = Path(os.path.expandvars(os.path.expanduser(cleaned)))
+            if has_link_or_junction_in_chain(raw_candidate):
+                return False
+            resolved = raw_candidate.resolve()
         except (OSError, ValueError):
             return False
         if not resolved.exists():
@@ -673,7 +678,12 @@ class PublisherRescueWindow(QWidget):
                 self.status_label.setText(tr("status_no_dest"))
                 self.status_label.setStyleSheet("color: #b45309; font-weight: bold;")
                 return False
-            dest_dir = Path(raw_dest).resolve()
+            raw_dest_path = Path(raw_dest)
+            if has_link_or_junction_in_chain(raw_dest_path):
+                self.status_label.setText("Sicherheitsstopp: Zielordner darf kein Symlink oder keine Junction sein.")
+                self.status_label.setStyleSheet("color: #991b1b; font-weight: bold;")
+                return False
+            dest_dir = raw_dest_path
 
         det = self.refresh_libreoffice_status()
         if not det.is_ready or det.soffice_path is None:
@@ -822,7 +832,10 @@ class PublisherRescueWindow(QWidget):
             "CSV-Bericht (*.csv);;JSON-Bericht (*.json)",
         )
         if chosen:
-            self.export_last_report(chosen)
+            try:
+                self.export_last_report(chosen)
+            except OSError as exc:
+                QMessageBox.warning(self, "Bericht-Fehler", str(exc))
 
     def closeEvent(self, event) -> None:
         if self._worker is not None and self._worker.isRunning():

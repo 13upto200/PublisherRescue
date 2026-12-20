@@ -12,7 +12,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -20,8 +22,9 @@ from typing import Callable, Sequence
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
-from .libreoffice import detect_libreoffice
+from .libreoffice import detect_libreoffice, has_link_or_junction_in_chain, is_link_or_junction
 
 OLE2_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 PDF_HEADER = b"%PDF-"
@@ -35,6 +38,8 @@ CLOUD_PLACEHOLDER_MASK = (
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 SUPPORTED_FORMATS = ("docx", "pdf", "odg")
+MAX_XML_ENTRY_BYTES = 32 * 1024 * 1024  # 32 MiB decompressed XML stream cap against ZIP bombs
+CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
 @dataclass(frozen=True)
@@ -212,8 +217,67 @@ def get_windows_file_attributes(path: Path) -> int:
         return 0
 
 
+def _local_xml_tag(tag: str) -> str:
+    return tag.split("}", 1)[-1] if "}" in tag else tag
+
+
+def _read_bounded_zip_entry(
+    zf: zipfile.ZipFile,
+    member_name: str,
+    max_bytes: int | None = None,
+) -> bytes | None:
+    """Streams at most max_bytes + 1 from a ZIP member; returns None on oversize, corrupt, or encrypted entries."""
+    limit = MAX_XML_ENTRY_BYTES if max_bytes is None else int(max_bytes)
+    try:
+        info = zf.getinfo(member_name)
+        if info.flag_bits & 0x1:
+            return None
+        if info.file_size < 0 or info.file_size > limit:
+            return None
+        with zf.open(info, "r") as entry_fh:
+            data = entry_fh.read(limit + 1)
+    except (
+        KeyError,
+        OSError,
+        zipfile.BadZipFile,
+        zlib.error,
+        EOFError,
+        RuntimeError,
+        NotImplementedError,
+        ValueError,
+    ):
+        return None
+    if len(data) > limit:
+        return None
+    return data
+
+
+def _parse_safe_xml_bytes(xml_bytes: bytes) -> ET.Element | None:
+    """Parses XML bytes while strictly rejecting DOCTYPE, ENTITY, and external entity declarations."""
+    ascii_probe = xml_bytes.replace(b"\x00", b"").lower()
+    if b"<!doctype" in ascii_probe or b"<!entity" in ascii_probe:
+        return None
+    parser = ET.XMLParser()
+    expat = getattr(parser, "parser", None)
+    if expat is not None:
+        def _forbid_dtd(*_args, **_kwargs) -> None:
+            raise ET.ParseError("XML DTD/Entity-Deklarationen sind gesperrt.")
+
+        expat.StartDoctypeDeclHandler = _forbid_dtd
+        expat.EntityDeclHandler = _forbid_dtd
+        expat.UnparsedEntityDeclHandler = _forbid_dtd
+        expat.ExternalEntityRefHandler = _forbid_dtd
+    try:
+        parser.feed(xml_bytes)
+        return parser.close()
+    except (ET.ParseError, LookupError, UnicodeError, ValueError):
+        return None
+
+
 def is_valid_ole2_signature(path: Path) -> bool:
     """Checks for the 8-byte CFB/OLE2 Compound Document signature used by Publisher 98+."""
+    if is_link_or_junction(path) or has_link_or_junction_in_chain(path):
+        return False
     try:
         with path.open("rb") as fh:
             header = fh.read(8)
@@ -223,7 +287,9 @@ def is_valid_ole2_signature(path: Path) -> bool:
 
 
 def is_valid_pdf_file(path: Path) -> bool:
-    """Verifies that a file exists, has non-trivial size, and starts with '%PDF-'."""
+    """Verifies that a regular file exists, has non-trivial size, and starts with '%PDF-'."""
+    if is_link_or_junction(path) or has_link_or_junction_in_chain(path):
+        return False
     try:
         if not path.is_file() or path.stat().st_size < 8:
             return False
@@ -233,35 +299,57 @@ def is_valid_pdf_file(path: Path) -> bool:
         return False
 
 
+_SAFE_ZIP_EXCEPTIONS = (
+    OSError,
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
+    RuntimeError,
+    NotImplementedError,
+    ValueError,
+)
+
+
 def is_valid_docx_file(path: Path) -> bool:
-    """Verifies that a file is a valid OpenXML .docx archive containing word/document.xml."""
+    """Verifies that a file is a valid OpenXML .docx archive containing safe, bounded word/document.xml."""
+    if is_link_or_junction(path) or has_link_or_junction_in_chain(path):
+        return False
     try:
         if not path.is_file() or path.stat().st_size < 64 or not zipfile.is_zipfile(path):
             return False
         with zipfile.ZipFile(path, "r") as zf:
-            if "word/document.xml" not in zf.namelist():
+            xml_bytes = _read_bounded_zip_entry(zf, "word/document.xml")
+            if xml_bytes is None or len(xml_bytes) <= 20:
                 return False
-            xml_bytes = zf.read("word/document.xml")
-            return len(xml_bytes) > 20 and b"document" in xml_bytes
-    except (OSError, zipfile.BadZipFile):
+            root = _parse_safe_xml_bytes(xml_bytes)
+            return root is not None and _local_xml_tag(root.tag) == "document"
+    except _SAFE_ZIP_EXCEPTIONS:
         return False
 
 
 def extract_docx_plain_text(path: Path) -> str:
-    """Extracts plain readable text from word/document.xml inside a .docx file."""
-    if not is_valid_docx_file(path):
+    """Extracts plain readable text from word/document.xml inside a validated .docx file."""
+    if is_link_or_junction(path) or has_link_or_junction_in_chain(path):
         return ""
-    with zipfile.ZipFile(path, "r") as zf:
-        xml_data = zf.read("word/document.xml")
-    root = ET.fromstring(xml_data)
+    try:
+        if not path.is_file() or path.stat().st_size < 64 or not zipfile.is_zipfile(path):
+            return ""
+        with zipfile.ZipFile(path, "r") as zf:
+            xml_data = _read_bounded_zip_entry(zf, "word/document.xml")
+    except _SAFE_ZIP_EXCEPTIONS:
+        return ""
+    if xml_data is None or len(xml_data) <= 20:
+        return ""
+    root = _parse_safe_xml_bytes(xml_data)
+    if root is None or _local_xml_tag(root.tag) != "document":
+        return ""
     paragraphs: list[str] = []
     for elem in root.iter():
-        tag = elem.tag.split("}", 1)[-1] if "}" in elem.tag else elem.tag
-        if tag == "p":
+        if _local_xml_tag(elem.tag) == "p":
             chunks = [
                 sub.text
                 for sub in elem.iter()
-                if (sub.tag.split("}", 1)[-1] if "}" in sub.tag else sub.tag) == "t" and sub.text
+                if _local_xml_tag(sub.tag) == "t" and sub.text
             ]
             if chunks:
                 paragraphs.append("".join(chunks))
@@ -269,13 +357,19 @@ def extract_docx_plain_text(path: Path) -> str:
 
 
 def is_valid_odg_file(path: Path) -> bool:
-    """Verifies that a file is a valid OpenDocument Drawing (.odg) ZIP containing content.xml."""
+    """Verifies that a file is a valid OpenDocument Drawing (.odg) ZIP containing safe, bounded content.xml."""
+    if is_link_or_junction(path) or has_link_or_junction_in_chain(path):
+        return False
     try:
         if not path.is_file() or path.stat().st_size < 64 or not zipfile.is_zipfile(path):
             return False
         with zipfile.ZipFile(path, "r") as zf:
-            return "content.xml" in zf.namelist()
-    except (OSError, zipfile.BadZipFile):
+            xml_bytes = _read_bounded_zip_entry(zf, "content.xml")
+            if xml_bytes is None or len(xml_bytes) <= 20:
+                return False
+            root = _parse_safe_xml_bytes(xml_bytes)
+            return root is not None and _local_xml_tag(root.tag) == "document-content"
+    except _SAFE_ZIP_EXCEPTIONS:
         return False
 
 
@@ -284,7 +378,7 @@ def inspect_input_file(
     allow_odg_input: bool = False,
     attribute_provider: Callable[[Path], int] | None = None,
 ) -> tuple[str, str]:
-    """Validates a candidate source file without hydrating cloud-only stubs.
+    """Validates a candidate source file without traversing symlinks/junctions or hydrating cloud-only stubs.
 
     Returns:
         (state, message) where state is:
@@ -293,10 +387,23 @@ def inspect_input_file(
         - 'invalid_signature'
         - 'error'
     """
-    if not path.exists():
+    if is_link_or_junction(path) or has_link_or_junction_in_chain(path):
+        return (
+            "error",
+            "Sicherheitsstopp: Symlinks und NTFS-Junctions werden als Quelldatei nicht akzeptiert.",
+        )
+
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
         return ("error", "Quelldatei wurde nicht gefunden.")
-    if path.is_dir():
+    except OSError as exc:
+        return ("error", f"Quelldatei konnte nicht geprüft werden: {exc}")
+
+    if stat.S_ISDIR(st.st_mode):
         return ("error", "Pfad verweist auf einen Ordner statt eine Datei.")
+    if not stat.S_ISREG(st.st_mode):
+        return ("error", "Pfad verweist nicht auf eine reguläre Datei.")
 
     attr_fn = attribute_provider or get_windows_file_attributes
     attrs = attr_fn(path)
@@ -370,7 +477,8 @@ def scan_sources(
 ) -> tuple[list[ScannedItem], list[str]]:
     """Scans arbitrarily many directories and/or single files recursively for *.pub files.
 
-    Deduplicates canonical paths and computes collision-free root prefixes for --destination mode.
+    Skips symlinks and NTFS junctions fail-closed before resolving paths, deduplicates canonical paths,
+    and computes collision-free root prefixes for --destination mode.
     """
     allowed_exts = {".pub", ".odg"} if allow_odg_input else {".pub"}
     normalized_roots: list[Path] = []
@@ -380,11 +488,22 @@ def scan_sources(
         cleaned = str(raw or "").strip().strip("\"'")
         if not cleaned:
             continue
-        p = Path(os.path.expandvars(os.path.expanduser(cleaned))).resolve()
-        if not p.exists():
-            warnings.append(f"Pfad existiert nicht: {p}")
+        raw_path = Path(os.path.expandvars(os.path.expanduser(cleaned)))
+        if is_link_or_junction(raw_path) or has_link_or_junction_in_chain(raw_path):
+            warnings.append(f"Symlink/Junction übersprungen: {raw_path}")
             continue
-        normalized_roots.append(p)
+        try:
+            st = os.lstat(raw_path)
+        except FileNotFoundError:
+            warnings.append(f"Pfad existiert nicht: {raw_path}")
+            continue
+        except OSError as exc:
+            warnings.append(f"Pfad konnte nicht geprüft werden ({raw_path}): {exc}")
+            continue
+        if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            warnings.append(f"Sonderpfad übersprungen: {raw_path}")
+            continue
+        normalized_roots.append(raw_path.resolve())
 
     # Collapse nested directory roots so passing both parent and child keeps a single tree root.
     raw_dirs = [p for p in normalized_roots if p.is_dir()]
@@ -420,6 +539,9 @@ def scan_sources(
     def _add_candidate(file_path: Path, root_dir: Path) -> None:
         if file_path.name.startswith("~$"):
             return
+        if is_link_or_junction(file_path):
+            warnings.append(f"Symlink/Junction übersprungen: {file_path}")
+            return
         if file_path.suffix.lower() not in allowed_exts:
             return
         try:
@@ -442,8 +564,15 @@ def scan_sources(
             def _on_walk_err(err: OSError) -> None:
                 warnings.append(f"Ordnerzugriff eingeschränkt: {err}")
 
-            for walk_root, dirs, files in os.walk(entry, onerror=_on_walk_err):
-                dirs.sort(key=str.lower)
+            for walk_root, dirs, files in os.walk(entry, topdown=True, followlinks=False, onerror=_on_walk_err):
+                safe_dirs: list[str] = []
+                for dname in sorted(dirs, key=str.lower):
+                    cand_dir = Path(walk_root) / dname
+                    if is_link_or_junction(cand_dir):
+                        warnings.append(f"Symlink/Junction übersprungen: {cand_dir}")
+                    else:
+                        safe_dirs.append(dname)
+                dirs[:] = safe_dirs
                 for fname in sorted(files, key=str.lower):
                     _add_candidate(Path(walk_root) / fname, entry)
         else:
@@ -453,6 +582,9 @@ def scan_sources(
                 warnings.append(f"Ordner konnte nicht gelesen werden ({entry}): {exc}")
                 continue
             for child in children:
+                if is_link_or_junction(child):
+                    warnings.append(f"Symlink/Junction übersprungen: {child}")
+                    continue
                 if child.is_file():
                     _add_candidate(child, entry)
 
@@ -496,7 +628,10 @@ def resolve_output_paths(
     else:
         if options.destination_dir is None:
             raise ValueError("destination_dir ist erforderlich, wenn in_place=False gesetzt ist.")
-        dest_root = Path(options.destination_dir).resolve()
+        raw_dest = Path(options.destination_dir)
+        if is_link_or_junction(raw_dest) or has_link_or_junction_in_chain(raw_dest):
+            raise ValueError(f"Sicherheitsstopp: Zielordner darf kein Symlink oder keine Junction sein ({raw_dest}).")
+        dest_root = raw_dest.resolve()
         try:
             rel_parent = item.source_file.parent.relative_to(item.scan_root)
         except ValueError:
@@ -510,14 +645,83 @@ def resolve_output_paths(
         else:
             target_dir = dest_root / rel_parent
 
+    if is_link_or_junction(item.source_file) or has_link_or_junction_in_chain(item.source_file):
+        src_no_follow = Path(os.path.abspath(os.fspath(item.source_file)))
+    else:
+        src_no_follow = item.source_file.resolve()
+
+    if is_link_or_junction(target_dir) or has_link_or_junction_in_chain(target_dir):
+        target_dir_no_follow = Path(os.path.abspath(os.fspath(target_dir)))
+    else:
+        target_dir_no_follow = target_dir.resolve()
+
     out_map: dict[str, Path] = {}
     for fmt in formats:
         candidate = target_dir / f"{stem}.{fmt}"
-        # Never allow any output path to collide with the source .pub file itself!
-        if os.path.normcase(str(candidate.resolve())) == os.path.normcase(str(item.source_file.resolve())):
+        # Compare parent-resolved + leaf name WITHOUT calling candidate.resolve() on a possibly symlinked leaf!
+        cand_no_leaf_follow = target_dir_no_follow / candidate.name
+        if os.path.normcase(str(cand_no_leaf_follow)) == os.path.normcase(str(src_no_follow)):
             raise ValueError(f"Sicherheitsstopp: Ausgabepfad kollidiert mit Originaldatei ({candidate}).")
         out_map[fmt] = candidate
     return out_map
+
+
+def _has_reparse_between(base_dir: Path | None, target_path: Path) -> bool:
+    """Checks target_path and its full ancestor chain (as well as any subpath beneath base_dir) for symlinks/junctions."""
+    if is_link_or_junction(target_path) or has_link_or_junction_in_chain(target_path):
+        return True
+    if base_dir is not None:
+        if is_link_or_junction(base_dir) or has_link_or_junction_in_chain(base_dir):
+            return True
+        if has_link_or_junction_in_chain(target_path, stop_at=base_dir):
+            return True
+    return False
+
+
+def _inspect_output_target(target_path: Path, base_dir: Path | None = None) -> tuple[bool, bool, str]:
+    """Validates an output path. Returns (is_safe, exists_regular_file, error_message)."""
+    if _has_reparse_between(base_dir, target_path):
+        return (False, False, "Sicherheitsstopp: Ausgabepfad enthält einen Symlink oder eine NTFS-Junction.")
+    try:
+        st = os.lstat(target_path)
+    except FileNotFoundError:
+        return (True, False, "")
+    except OSError as exc:
+        return (False, False, f"Ausgabepfad konnte nicht geprüft werden: {exc}")
+
+    if stat.S_ISDIR(st.st_mode):
+        return (False, False, "Sicherheitsstopp: Ausgabepfad kollidiert mit einem gleichnamigen Ordner.")
+    if not stat.S_ISREG(st.st_mode):
+        return (False, False, "Sicherheitsstopp: Ausgabepfad verweist nicht auf eine reguläre Datei.")
+    return (True, True, "")
+
+
+def _ensure_no_link_to_existing_ancestor(raw_target: Path) -> None:
+    """Rejects raw_target if it or ANY ancestor segment up to the filesystem root is a symlink/junction."""
+    if is_link_or_junction(raw_target) or has_link_or_junction_in_chain(raw_target):
+        raise OSError(f"Sicherheitsstopp: Pfad enthält einen Symlink oder eine NTFS-Junction: {raw_target}")
+
+
+def _assert_safe_writable_file_target(raw_target: str | Path) -> Path:
+    """Validates a report or staged publish target before and after resolving parent without following leaf links."""
+    raw = Path(raw_target)
+    _ensure_no_link_to_existing_ancestor(raw)
+    parent_resolved = raw.parent.resolve()
+    if is_link_or_junction(parent_resolved) or has_link_or_junction_in_chain(parent_resolved):
+        raise OSError(f"Sicherheitsstopp: Zielordner ist ein Symlink oder eine NTFS-Junction: {parent_resolved}")
+    out = parent_resolved / raw.name
+    if is_link_or_junction(out) or has_link_or_junction_in_chain(out):
+        raise OSError(f"Sicherheitsstopp: Zieldatei ist ein Symlink oder eine NTFS-Junction: {out}")
+    try:
+        st = os.lstat(out)
+    except FileNotFoundError:
+        st = None
+    if st is not None:
+        if stat.S_ISDIR(st.st_mode):
+            raise IsADirectoryError(f"Sicherheitsstopp: Zielpfad ist ein Verzeichnis: {out}")
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"Sicherheitsstopp: Zielpfad ist keine reguläre Datei: {out}")
+    return out
 
 
 def _kill_process_tree(proc: subprocess.Popen) -> None:
@@ -617,7 +821,9 @@ def _run_soffice_command(
 
 
 def _try_pdf2docx(pdf_path: Path, staged_docx: Path) -> tuple[bool, str]:
-    """Optional pdf2docx Python conversion if installed; returns (success, detail)."""
+    """Optional pdf2docx Python conversion if installed in source mode; disabled in frozen MIT bundles."""
+    if getattr(sys, "frozen", False):
+        return (False, "pdf2docx ist im eingefrorenen MIT-Bundle aus Lizenzgründen deaktiviert (frozen bundle)")
     if importlib.util.find_spec("pdf2docx") is None:
         return (False, "pdf2docx nicht installiert")
     try:
@@ -636,19 +842,19 @@ def _try_pdf2docx(pdf_path: Path, staged_docx: Path) -> tuple[bool, str]:
 
 
 def _publish_staged_file(staged_file: Path, target_path: Path, overwrite: bool) -> None:
-    """Atomically publishes a validated staged output file to target_path without clobbering unexpectedly."""
+    """Atomically publishes a validated staged output file to target_path without clobbering links or directories."""
+    _ensure_no_link_to_existing_ancestor(target_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    if target_path.exists() and not overwrite:
-        raise FileExistsError(f"Zieldatei existiert bereits: {target_path}")
-    temp_dest = target_path.parent / f".pubrescue-{uuid.uuid4().hex[:10]}{target_path.suffix}.tmp"
+    safe_target = _assert_safe_writable_file_target(target_path)
+    if safe_target.exists() and not overwrite:
+        raise FileExistsError(f"Zieldatei existiert bereits: {safe_target}")
+    temp_dest = safe_target.parent / f".pubrescue-{uuid.uuid4().hex[:10]}{safe_target.suffix}.tmp"
     try:
         shutil.copy2(staged_file, temp_dest)
-        if overwrite:
-            os.replace(temp_dest, target_path)
-        else:
-            if target_path.exists():
-                raise FileExistsError(f"Zieldatei existiert bereits: {target_path}")
-            os.replace(temp_dest, target_path)
+        safe_target = _assert_safe_writable_file_target(target_path)
+        if not overwrite and safe_target.exists():
+            raise FileExistsError(f"Zieldatei existiert bereits: {safe_target}")
+        os.replace(temp_dest, safe_target)
     finally:
         if temp_dest.exists():
             try:
@@ -669,7 +875,6 @@ def convert_single_file(
     """Converts a single Publisher document safely into requested formats (.docx, .pdf, .odg)."""
     t0 = time.monotonic()
     formats = options.normalized_formats()
-    out_paths = resolve_output_paths(item, options)
 
     state, reason = inspect_input_file(
         item.source_file,
@@ -677,10 +882,19 @@ def convert_single_file(
         attribute_provider=attribute_provider,
     )
     if state != "ok":
+        try:
+            fallback_paths = resolve_output_paths(item, options)
+        except ValueError:
+            fallback_dir = (
+                Path(os.path.abspath(os.fspath(item.source_file))).parent
+                if options.in_place or options.destination_dir is None
+                else Path(os.path.abspath(os.fspath(options.destination_dir)))
+            )
+            fallback_paths = {fmt: fallback_dir / f"{item.source_file.stem}.{fmt}" for fmt in formats}
         outcomes = {
             fmt: FormatOutcome(
                 format=fmt,
-                output_path=out_paths[fmt],
+                output_path=fallback_paths[fmt],
                 status="not_attempted",
                 message=reason,
             )
@@ -694,12 +908,23 @@ def convert_single_file(
             duration_seconds=time.monotonic() - t0,
         )
 
+    out_paths = resolve_output_paths(item, options)
+
+    base_out_root = None if options.in_place or options.destination_dir is None else Path(options.destination_dir).resolve()
     outcomes: dict[str, FormatOutcome] = {}
     needed_formats: list[str] = []
 
     for fmt in formats:
         dest = out_paths[fmt]
-        if dest.exists() and not options.overwrite_existing:
+        is_safe, exists_reg, err_msg = _inspect_output_target(dest, base_dir=base_out_root)
+        if not is_safe:
+            outcomes[fmt] = FormatOutcome(
+                format=fmt,
+                output_path=dest,
+                status="error",
+                message=err_msg,
+            )
+        elif exists_reg and not options.overwrite_existing:
             outcomes[fmt] = FormatOutcome(
                 format=fmt,
                 output_path=dest,
@@ -710,11 +935,18 @@ def convert_single_file(
             needed_formats.append(fmt)
 
     if not needed_formats:
+        has_err = any(outcomes[f].status == "error" for f in formats if f in outcomes)
+        overall_early = "error" if has_err else "skipped_existing"
+        msg_early = (
+            " | ".join(f"{f.upper()}: {outcomes[f].message}" for f in formats if f in outcomes)
+            if has_err
+            else "Übersprungen (existiert bereits)"
+        )
         return FileConversionResult(
             source_path=item.source_file,
-            overall_status="skipped_existing",
+            overall_status=overall_early,
             outcomes=outcomes,
-            message="Übersprungen (existiert bereits)",
+            message=msg_early,
             duration_seconds=time.monotonic() - t0,
         )
 
@@ -726,6 +958,7 @@ def convert_single_file(
     docx_stage.mkdir(parents=True, exist_ok=True)
     odg_stage.mkdir(parents=True, exist_ok=True)
 
+    resolved_source_arg = str(item.source_file.resolve())
     stem = item.source_file.stem
     staged_pdf_for_docx: Path | None = None
 
@@ -733,7 +966,12 @@ def convert_single_file(
     # If 'pdf' already exists on disk and is valid (and pdf itself isn't being regenerated),
     # we can still reuse a clean copy or export a fresh staged PDF without touching existing PDF!
     if "pdf" in needed_formats or "docx" in needed_formats:
-        if "pdf" not in needed_formats and "pdf" in out_paths and is_valid_pdf_file(out_paths["pdf"]):
+        if (
+            "pdf" not in needed_formats
+            and "pdf" in out_paths
+            and outcomes.get("pdf", FormatOutcome("pdf", out_paths["pdf"], "not_attempted")).status == "skipped_existing"
+            and is_valid_pdf_file(out_paths["pdf"])
+        ):
             staged_pdf_for_docx = pdf_stage / f"{stem}.pdf"
             shutil.copy2(out_paths["pdf"], staged_pdf_for_docx)
         else:
@@ -745,7 +983,7 @@ def convert_single_file(
                     "pdf:draw_pdf_Export",
                     "--outdir",
                     str(pdf_stage),
-                    str(item.source_file),
+                    resolved_source_arg,
                 ],
                 timeout_seconds=options.timeout_seconds,
                 cancel_event=cancel_event,
@@ -848,7 +1086,7 @@ def convert_single_file(
                         "docx:Office Open XML Text",
                         "--outdir",
                         str(docx_stage),
-                        str(staged_pdf_for_docx),
+                        str(staged_pdf_for_docx.resolve()),
                     ],
                     timeout_seconds=options.timeout_seconds,
                     cancel_event=cancel_event,
@@ -910,7 +1148,7 @@ def convert_single_file(
                     "odg:draw8",
                     "--outdir",
                     str(odg_stage),
-                    str(item.source_file),
+                    resolved_source_arg,
                 ],
                 timeout_seconds=options.timeout_seconds,
                 cancel_event=cancel_event,
@@ -988,8 +1226,14 @@ def convert_batch(
     formats = opts.normalized_formats()
     if not formats:
         raise ValueError("Mindestens ein Ausgabeformat (.docx, .pdf oder .odg) muss gewählt sein.")
-    if not opts.in_place and opts.destination_dir is None:
-        raise ValueError("Im Modus 'Separater Zielordner' muss ein Zielordner angegeben werden.")
+    if not opts.in_place:
+        if opts.destination_dir is None:
+            raise ValueError("Im Modus 'Separater Zielordner' muss ein Zielordner angegeben werden.")
+        raw_dest = Path(opts.destination_dir)
+        if is_link_or_junction(raw_dest) or has_link_or_junction_in_chain(raw_dest):
+            raise ValueError(
+                f"Sicherheitsstopp: Zielordner darf kein Symlink oder keine NTFS-Junction sein ({opts.destination_dir})."
+            )
 
     lo_det = detect_libreoffice(app_root=opts.app_root, manual_path=opts.soffice_path)
     if not lo_det.is_ready or lo_det.soffice_path is None:
@@ -1048,7 +1292,7 @@ def convert_batch(
         libreoffice_path=str(lo_det.soffice_path),
         libreoffice_tier=lo_det.tier,
         in_place=opts.in_place,
-        destination_dir=str(opts.destination_dir) if opts.destination_dir else None,
+        destination_dir=str(Path(opts.destination_dir).resolve()) if opts.destination_dir else None,
         formats=formats,
         recursive=opts.recursive,
         overwrite_existing=opts.overwrite_existing,
@@ -1058,10 +1302,21 @@ def convert_batch(
     )
 
 
+def sanitize_csv_cell(value: str) -> str:
+    """Neutralizes spreadsheet formula prefixes (CWE-1236) for UTF-8-BOM Excel CSV reports."""
+    if not value:
+        return value
+    if value.startswith(CSV_FORMULA_TRIGGERS) or value.lstrip().startswith(("=", "+", "-", "@")):
+        return f"'{value}"
+    return value
+
+
 def write_csv_report(report: BatchConversionReport, target_path: str | Path) -> Path:
-    """Writes an Excel-friendly semicolon-delimited UTF-8-BOM CSV report."""
-    out = Path(target_path).resolve()
-    out.parent.mkdir(parents=True, exist_ok=True)
+    """Writes an Excel-friendly semicolon-delimited UTF-8-BOM CSV report safely and atomically."""
+    raw = Path(target_path)
+    _ensure_no_link_to_existing_ancestor(raw)
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    out = _assert_safe_writable_file_target(raw)
     fieldnames = [
         "Publisher-Datei",
         "Gesamtstatus",
@@ -1074,36 +1329,62 @@ def write_csv_report(report: BatchConversionReport, target_path: str | Path) -> 
         "Dauer_Sekunden",
         "Hinweis",
     ]
-    with out.open("w", encoding="utf-8-sig", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter=";")
-        writer.writeheader()
-        for r in report.results:
-            docx_out = r.outcomes.get("docx")
-            pdf_out = r.outcomes.get("pdf")
-            odg_out = r.outcomes.get("odg")
-            writer.writerow(
-                {
-                    "Publisher-Datei": str(r.source_path),
-                    "Gesamtstatus": r.overall_status,
-                    "DOCX-Datei": str(docx_out.output_path) if docx_out else "",
-                    "DOCX-Status": docx_out.status if docx_out else "nicht gewählt",
-                    "PDF-Datei": str(pdf_out.output_path) if pdf_out else "",
-                    "PDF-Status": pdf_out.status if pdf_out else "nicht gewählt",
-                    "ODG-Datei": str(odg_out.output_path) if odg_out else "",
-                    "ODG-Status": odg_out.status if odg_out else "nicht gewählt",
-                    "Dauer_Sekunden": f"{r.duration_seconds:.2f}",
-                    "Hinweis": r.message,
-                }
-            )
+    temp_dest = out.parent / f".pubrescue-csv-{uuid.uuid4().hex[:10]}.tmp"
+    try:
+        with temp_dest.open("w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter=";")
+            writer.writeheader()
+            for r in report.results:
+                docx_out = r.outcomes.get("docx")
+                pdf_out = r.outcomes.get("pdf")
+                odg_out = r.outcomes.get("odg")
+                writer.writerow(
+                    {
+                        "Publisher-Datei": sanitize_csv_cell(str(r.source_path)),
+                        "Gesamtstatus": sanitize_csv_cell(r.overall_status),
+                        "DOCX-Datei": sanitize_csv_cell(str(docx_out.output_path)) if docx_out else "",
+                        "DOCX-Status": sanitize_csv_cell(docx_out.status) if docx_out else "nicht gewählt",
+                        "PDF-Datei": sanitize_csv_cell(str(pdf_out.output_path)) if pdf_out else "",
+                        "PDF-Status": sanitize_csv_cell(pdf_out.status) if pdf_out else "nicht gewählt",
+                        "ODG-Datei": sanitize_csv_cell(str(odg_out.output_path)) if odg_out else "",
+                        "ODG-Status": sanitize_csv_cell(odg_out.status) if odg_out else "nicht gewählt",
+                        "Dauer_Sekunden": f"{r.duration_seconds:.2f}",
+                        "Hinweis": sanitize_csv_cell(r.message),
+                    }
+                )
+        out = _assert_safe_writable_file_target(raw)
+        os.replace(temp_dest, out)
+    finally:
+        if temp_dest.exists():
+            try:
+                temp_dest.unlink()
+            except OSError:
+                pass
     report.csv_report_path = str(out)
     return out
 
 
 def write_json_report(report: BatchConversionReport, target_path: str | Path) -> Path:
-    """Writes the structured UTF-8 JSON batch report."""
-    out = Path(target_path).resolve()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    report.json_report_path = str(out)
-    serialized = json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n"
-    out.write_text(serialized, encoding="utf-8")
+    """Writes the structured UTF-8 JSON batch report safely and atomically."""
+    raw = Path(target_path)
+    _ensure_no_link_to_existing_ancestor(raw)
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    out = _assert_safe_writable_file_target(raw)
+    prev_json_path = report.json_report_path
+    temp_dest = out.parent / f".pubrescue-json-{uuid.uuid4().hex[:10]}.tmp"
+    try:
+        report.json_report_path = str(out)
+        serialized = json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n"
+        temp_dest.write_text(serialized, encoding="utf-8")
+        out = _assert_safe_writable_file_target(raw)
+        os.replace(temp_dest, out)
+    except BaseException:
+        report.json_report_path = prev_json_path
+        raise
+    finally:
+        if temp_dest.exists():
+            try:
+                temp_dest.unlink()
+            except OSError:
+                pass
     return out

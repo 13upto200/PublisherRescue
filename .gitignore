@@ -10,6 +10,11 @@
 *Bericht*.json
 *.zip
 
+# Secrets & local environment files
+.env
+*.env
+.env.*
+
 # Python & build environments
 .venv/
 .build_venv/
@@ -37,9 +42,19 @@ installer/*.paf.exe
 Thumbs.db
 Desktop.ini
 
+# Cloud-sync conflict copies & A7 host collision artifacts
+*-WORKSTATION-LG*
+*-ASUS-GEI*
+*.conflict
+*.sync-conflict-*
+
 # Local/pipeline-only control files
 AUFGABEN.txt
 LOCK*.txt
+*.guard
+*MARKETING-LOG*
+TO-DECIDE-USER*
+STORE_CONTRACT.md
 REGISTRY*.pending.json
 REPO.pointer.json
 _versions/
