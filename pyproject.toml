@@ -47,7 +47,7 @@ docx-extra = [
     "pdf2docx>=0.5.8",
 ]
 dev = [
-    "pytest>=8.0.0",
+    "pytest>=9.1.1",
     "ruff>=0.6.0",
     "PySide6>=6.5.0",
 ]

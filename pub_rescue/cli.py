@@ -136,9 +136,9 @@ def _build_parser() -> argparse.ArgumentParser:
 def run_scan_cli(args: argparse.Namespace) -> int:
     raw_formats = tuple(p.strip().lower() for p in str(args.formats).split(",") if p.strip())
     in_place = args.destination is None
-    dest_dir = Path(args.destination).resolve() if args.destination else None
-    soffice = Path(args.soffice).resolve() if args.soffice else None
-    app_root = Path(args.app_root).resolve() if args.app_root else None
+    dest_dir = Path(args.destination) if args.destination else None
+    soffice = Path(args.soffice) if args.soffice else None
+    app_root = Path(args.app_root) if args.app_root else None
 
     try:
         opts = ConversionOptions(
@@ -154,23 +154,23 @@ def run_scan_cli(args: argparse.Namespace) -> int:
             allow_odg_input=bool(args.allow_odg_input),
         )
         report = convert_batch(sources=args.sources, options=opts)
-    except (FileNotFoundError, ValueError) as exc:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        resolved_dest = Path(report.destination_dir) if report.destination_dir else None
+        if args.report_csv:
+            write_csv_report(report, args.report_csv)
+        elif not in_place and resolved_dest is not None and report.total_files > 0:
+            write_csv_report(report, resolved_dest / f"PUB-Rettung-Protokoll-{stamp}.csv")
+
+        if args.report_json:
+            write_json_report(report, args.report_json)
+        elif not in_place and resolved_dest is not None and report.total_files > 0:
+            write_json_report(report, resolved_dest / f"PUB-Rettung-Bericht-{stamp}.json")
+    except (FileNotFoundError, ValueError, OSError) as exc:
         if args.json:
             print(json.dumps({"error": str(exc), "exit_code": 2}, ensure_ascii=False, indent=2))
         else:
             print(f"[FEHLER] {exc}", file=sys.stderr)
         return 2
-
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    if args.report_csv:
-        write_csv_report(report, args.report_csv)
-    elif not in_place and dest_dir is not None and report.total_files > 0:
-        write_csv_report(report, dest_dir / f"PUB-Rettung-Protokoll-{stamp}.csv")
-
-    if args.report_json:
-        write_json_report(report, args.report_json)
-    elif not in_place and dest_dir is not None and report.total_files > 0:
-        write_json_report(report, dest_dir / f"PUB-Rettung-Bericht-{stamp}.json")
 
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
@@ -195,7 +195,7 @@ def run_scan_cli(args: argparse.Namespace) -> int:
 
 
 def run_detect_lo_cli(args: argparse.Namespace) -> int:
-    app_root = Path(args.app_root).resolve() if args.app_root else None
+    app_root = Path(args.app_root) if args.app_root else None
     det = detect_libreoffice(
         app_root=app_root,
         manual_path=args.soffice,
